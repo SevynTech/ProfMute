@@ -13,6 +13,15 @@
   new one muted none of them. In Eternals, "So excuse me for not giving a crap" is now spoken
   instead of muted. The log shows the new measurement ("no pitch, +2 dB against the actor").
   Short screamed lines ("Get [...]!") remain the weak spot: some tries that sound wrong still pass.
+- **A drop-out right after a spoken clean word** ("not giving a crap ... about"). When the new word
+  was much shorter than the swear it replaced, it could only be slowed down a little, and the rest
+  of its slot held the music and effects alone; with no music there, that was a short hole in the
+  sound. Now the new word takes in a little more of the re-spoken sentence around it (its run-in
+  and run-out, in the same voice) and fills the slot.
+- **Spoken clean words could be louder than the actor's own word** (3 to 5.5 dB louder in the
+  tries measured), and stood out of a quiet line. The new word was matched to the loudness of the
+  rest of the sentence, but the speaking AI often stresses the new word more than the actor did.
+  Now it is made as loud as the actor's own word, at most 6 dB away from the sentence-wide level.
 
 ## 1.5.2 - 2026-10-19
 

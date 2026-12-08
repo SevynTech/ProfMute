@@ -34,6 +34,10 @@ YELL_LOUDER_DB = 6      # a clean word with no pitch at all is a yell only when 
                         # have little pitch and loud peaks, and were muted when they were said calmly. Checked by
                         # ear on 23 tries from 4 movies: the old limit muted 8 good ones and caught no bad one
                         # the pitch check missed; this one muted none of them.)
+FILL = 0.92             # a clean word shorter than this share of its slot takes in a little more of the edited
+                        # sentence around it, so it fills the slot with a gentle slow-down instead of leaving a gap
+WORD_DB = 6             # the clean word is made as loud as the actor's own word, at most this far (dB) from the
+                        # level that matches the rest of the sentence
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 STYLE = """You make movie dialogue family-friendly by replacing swear words with clean ones, for a version of the
@@ -803,12 +807,27 @@ def _cut_in(s, rate, spans, pm):
     rebuilt = s["mix"][lo_w:lo_w + zlen].astype(np.float32).copy()          # the original sound ...
     bed = s["bed"][lo_w:lo_w + zlen]
     for a_o, b_o, a_e, b_e, span in cuts:
+        slot = (b_o - a_o) * rate
+        # a clean word much shorter than its slot cannot be slowed down enough (see _stretch below), and the rest of
+        # the slot would be the voice-free sound alone: a drop-out where there is no music. Take the rest from the
+        # edited sentence just around the word instead (dots.tts's own run-in and run-out, in the same voice).
+        short = FILL * slot - (b_e - a_e) * rate
+        if short > 0:
+            a_e, b_e = a_e - short / 2 / rate, b_e + short / 2 / rate
+            if a_e < 0:
+                a_e, b_e = 0.0, b_e - a_e
+            b_e = min(b_e, len(e) / rate)
         new = e[max(0, int(a_e * rate)):max(0, int(b_e * rate))].copy()     # never wrap round to the end
         keep_o = np.concatenate([o[:int(a_o * rate)], o[int(b_o * rate):]])
         keep_e = np.concatenate([e[:int(a_e * rate)], e[int(b_e * rate):]])
         gain = loud(keep_o) / loud(keep_e) if min(len(keep_o), len(keep_e)) > 0.3 * rate else 1.0
+        # as loud as the actor's own word was (dots.tts often stresses the new word more), within WORD_DB of the
+        # level that matches the rest of the sentence
+        said = o[max(0, int(a_o * rate)):int(b_o * rate)]
+        if len(said) > 0.05 * rate and len(new) > 0.05 * rate:
+            near = 10 ** (WORD_DB / 20)
+            gain = min(gain * near, max(gain / near, loud(said) / loud(new)))
         new *= min(4.0, max(0.25, gain))
-        slot = (b_o - a_o) * rate
         new = _stretch(new, min(1.3, max(0.85, len(new) / slot)), rate, pm)
         sa = int(round((a_o + off) * rate)) - first
         gap = window(sa, int(round(slot)))
