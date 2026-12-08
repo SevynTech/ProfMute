@@ -205,8 +205,9 @@ How it works, for each sentence with a swear:
    it, over the music and effects.
 
 Screams are the weak spot: the speaking AI copies the delivery of the line, and it yells badly.
-So each new word is also measured: if it came out yelled (a very high pitch, or a loud word with
-no pitch at all), it is tried again with calmer instructions, and if it still yells, that spot is
+So each new word is also measured: if it came out yelled (a very high pitch, or a word with no
+pitch at all that is clearly louder than the actor's own voice in that line), it is tried again
+with calmer instructions, and if it still yells, that spot is
 muted instead. Some swears stay muted as before, and the log's `SPOKEN` part says which and why:
 a word that came out yelled (with what was measured), anything that did not pass the check after
 three tries, and swears too close to another muted word. The yell check is tuned on male voices;

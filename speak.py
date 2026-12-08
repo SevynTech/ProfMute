@@ -8,8 +8,9 @@ Used by profmute.py; the work happens in three steps, each with the graphics car
                      the style rules and examples below; words set in the word list's [replacements] always win.
 3. speak()           inside the audio writer, on the movie's own samples: the voice model separates each
                      sentence's voice; dots.tts.edit says the sentence again with the clean words; Whisper checks
-                     it, and the clean word's pitch (dots.tts copies a scream's delivery, badly: a yelled word is
-                     tried again calmer); three tries, otherwise the spot stays muted; wav2vec2 finds word edges;
+                     it, and the clean word's pitch and loudness against the actor's own voice (dots.tts copies a
+                     scream's delivery, badly: a yelled word is tried again calmer); three tries, otherwise the
+                     spot stays muted; wav2vec2 finds word edges;
                      the new words are cut in at the quiet points around the swear, over the voice-free sound.
 
 The models download themselves into the "speak-models" folder the first time they are needed.
@@ -26,8 +27,13 @@ LLAMA_URLS = [f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_B
 GEMMA = ("google/gemma-4-12B-it-qat-q4_0-gguf", "gemma-4-12b-it-qat-q4_0.gguf")
 DOTS = "dots-studio/dots.tts.edit"
 YELL_HZ = 300           # a clean word dots.tts says this high is a yell: tried again calmer, else muted. It copies
-YELL_DB = -18           # a scream's delivery, badly. With no pitch at all, it is a yell only this loud (peak dB);
-                        # quieter, it is a whisper or a gravelly voice. Both set on the spots judged by ear.
+                        # a scream's delivery, badly. Set on the spots judged by ear.
+YELL_LOUDER_DB = 6      # a clean word with no pitch at all is a yell only when it is this much louder (dB) than
+                        # the loud parts of the actor's own voice in the original sentence. (It used to be any
+                        # pitchless word with a peak above -18 dB; words full of s-sounds, like "spouse" or "crap",
+                        # have little pitch and loud peaks, and were muted when they were said calmly. Checked by
+                        # ear on 23 tries from 4 movies: the old limit muted 8 good ones and caught no bad one
+                        # the pitch check missed; this one muted none of them.)
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 STYLE = """You make movie dialogue family-friendly by replacing swear words with clean ones, for a version of the
@@ -253,11 +259,35 @@ def _said(word, heard):
     return False
 
 
-def _yell(x16, heard, picks):
+def _loudness(x, rate):
+    """Loudness (dB) of each 20 ms of a recording."""
+    import numpy as np
+    n = max(1, int(rate * 0.02))
+    k = len(x) // n
+    if k == 0:
+        return np.array([-120.0])
+    f = np.asarray(x[:k * n], dtype=np.float64).reshape(k, n)
+    return 20 * np.log10(np.sqrt((f ** 2).mean(1)) + 1e-9)
+
+
+def _voice_loud(voice, rate):
+    """How loud the loud parts of a voice recording are: the 90th percentile of its 20 ms pieces, pauses left out."""
+    import numpy as np
+    x = np.asarray(voice, dtype=np.float64)
+    if x.ndim > 1:                                    # channels, either way round
+        x = x.mean(axis=int(np.argmin(x.shape)))
+    d = _loudness(x, rate)
+    return float(np.percentile(d[d > d.max() - 30], 90))
+
+
+def _yell(x16, heard, picks, voice, rate):
     """Did dots.tts yell a clean word? Measured on its sentence (16 kHz), each word found by Whisper's timing:
-    pitch YELL_HZ or higher, or no pitch at all while loud (a harsh yell; a whisper or a gravelly voice has no pitch
-    either, but is quiet). -> (yelled, what was measured, for the log)."""
+    pitch YELL_HZ or higher, or no pitch at all while more than YELL_LOUDER_DB louder than the actor's own voice in
+    the original sentence (voice, at rate). A harsh yell has no pitch, but neither has a whisper, a gravelly voice
+    or a word that is mostly s-sounds; those are not louder than the actor. -> (yelled, what was measured, for the
+    log)."""
     import numpy as np, librosa
+    actor = _voice_loud(voice, rate)
     said = [letters(w[2]).strip("'") for w in heard]
     yelled, notes = False, []
     for p in picks:
@@ -270,14 +300,14 @@ def _yell(x16, heard, picks):
             continue
         f0, _, _ = librosa.pyin(seg, fmin=70, fmax=800, sr=16000, frame_length=1024, hop_length=160)
         f = f0[~np.isnan(f0)]
-        peak = float(20 * np.log10(np.percentile(np.abs(seg), 99) + 1e-9))
         if len(f):
             hz = float(np.median(f))
             yelled |= hz >= YELL_HZ
             notes.append(f"{hz:.0f} Hz")
         else:
-            yelled |= peak >= YELL_DB
-            notes.append(f"no pitch, {peak:.0f} dB")
+            louder = float(np.percentile(_loudness(seg, 16000), 90)) - actor
+            yelled |= louder > YELL_LOUDER_DB
+            notes.append(f"no pitch, {louder:+.0f} dB against the actor")
     return yelled, "; ".join(notes)
 
 
@@ -570,7 +600,7 @@ def speak(data, rate, top, dialogue, sentences, spans, voice, whisper_name, devi
                 ok = not pm.find_hits(heard) and all(_said(p, heard) for p in s["picks"])
                 s["yelled"] = False
                 if ok:
-                    s["yelled"], note = _yell(x16, heard, s["picks"])
+                    s["yelled"], note = _yell(x16, heard, s["picks"], s["sentence"], rate)
                     s["pitches"] = s.get("pitches", []) + [note]
                     s["calm"] = s.get("calm") or s["yelled"]                  # the next tries ask for a calmer line
                     ok = not s["yelled"]
