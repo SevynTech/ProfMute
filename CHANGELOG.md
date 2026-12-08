@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Calm clean words with s-sounds were muted as "shouted"** ("spouse", "crap"). With "Speak a
+  clean word", a new word with no measurable pitch counted as a yell whenever its loudest moment
+  was above -18 dB, and words full of s-sounds have little pitch and loud peaks. Now a pitchless
+  word counts as a yell only when it is clearly louder (6 dB) than the actor's own voice in the
+  same line; the high-pitch check is unchanged. Checked by ear on 23 tries from four movies: the
+  old limit muted 8 tries that sounded right and caught no bad one the pitch check missed; the
+  new one muted none of them. In Eternals, "So excuse me for not giving a crap" is now spoken
+  instead of muted. The log shows the new measurement ("no pitch, +2 dB against the actor").
+  Short screamed lines ("Get [...]!") remain the weak spot: some tries that sound wrong still pass.
+
 ## 1.5.2 - 2026-10-19
 
 ### Fixed
