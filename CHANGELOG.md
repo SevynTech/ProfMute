@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.7.0 - 2026-12-08
+
+### Added
+
+- **Plex libraries:** a new **Plex libraries...** button (next to Dark mode) where you set your
+  movie library, the library for clean movies, your TV library and the library for clean TV shows.
+  ProfMute remembers them, and every clean copy then goes to the right clean library by itself:
+  - a movie into its own folder: `Clean Movies\Iron Man (2008)\Iron Man (2008) {edition-ProfMute}.mkv`;
+  - an episode into its show's folder and season folder:
+    `Clean TV Shows\1883 {edition-ProfMute}\Season 1\1883 S01E01 1883.mkv`.
+  Anything in your TV library is an episode and anything in your movie library a movie; a file from
+  anywhere else is an episode when its name has an episode number (`S01E02`, `1x02`). An output
+  folder chosen for a batch still wins. No more clean copies landing next to the original when you
+  forget to choose the output folder.
+
+### Changed
+
+- **Clean TV episodes are a Plex show edition** instead of `<episode>.clean.mkv`: they keep their own
+  name and go in `<show> {edition-ProfMute}\Season N\` (in the clean TV library, else next to the
+  show's own folder). Plex keeps editions for whole shows, set on the show's folder, not for single
+  episodes. Plex says TV show editions need Plex Pass and Plex Media Server 1.43.3 or newer. An
+  episode with no show folder, or a batch writing everything into one output folder, still gets
+  `<episode>.clean.mkv`.
+- A batch no longer picks up clean copies as movies to clean when they are in a clean library or in a
+  folder tagged `{edition-ProfMute}`, so you can add your whole Plex folder.
+- "Skip movies that already have a clean copy" looks in every place a clean copy may be (the clean
+  library, next to the original, the names used before).
+
 ## 1.6.0 - 2026-12-08
 
 ### Changed

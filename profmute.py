@@ -5,8 +5,10 @@ Usage:  uv run python profmute.py "C:\\path\\movie.mkv" [--dry] [--srt subs.srt 
                                  [--pad-before 0.02] [--pad-after 0.30] [--device auto|cuda|cpu]
                                  [--confirm] [--conflicts ask|auto] [--unresolved ask|leave]
                                  [--no-fade] [--all-channels] [--no-front-check] [--no-separate] [--voice-model NAME]
-Output: "<name> {edition-ProfMute}.mkv" next to the original (or --out; a TV episode: <name>.clean.mkv),
-        and a log of the muted words,
+Output: "<name> {edition-ProfMute}.mkv" (or --out), in the clean movie library when one is set in the window's
+        "Plex libraries...", else next to the original; a TV episode goes in "<show> {edition-ProfMute}\\Season N\\"
+        under its own name, in the clean TV library or else next to the show's folder (see clean_names).
+        Also a log of the muted words,
         <name>.profmute.txt, in a "log" folder next to this program (or --log-dir).
         The original file is never modified.
         When subtitles are available, also <clean copy name>.en.srt next to the clean copy (or --out-srt):
@@ -27,7 +29,7 @@ import argparse, bisect, gc, hashlib, json, os, re, secrets, shutil, subprocess,
 from collections import Counter
 from pathlib import Path
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 HERE = Path(__file__).resolve().parent
 
 # --- make the pip-installed CUDA DLLs visible (Windows) ---
@@ -861,30 +863,170 @@ def sidecar_srt(src):
     return None
 
 
+# ---------------------------------------------------------------- where a clean copy goes (Plex-friendly)
+# A clean movie is a Plex edition of the movie: "Iron Man (2008) {edition-ProfMute}.mkv". Plex then lists it as a
+# movie of its own with its own watch progress, instead of a second copy of the original that shows up twice in
+# Continue Watching. Plex has no editions for single episodes, only for a whole show, set on the show's folder:
+# a clean episode goes in "<Show> {edition-ProfMute}\Season N\", under its own name.
+# With the Plex libraries set (in the window: "Plex libraries..."), clean copies go to the clean libraries.
+
 EDITION = "ProfMute"
-EPISODE = re.compile(r"(?i)\bs\d{1,3}[ ._-]?e\d{1,4}\b|\b\d{1,2}x\d{2,3}\b")   # S01E02, s01.e02, 1x02
+EPISODE = re.compile(r"(?i)\bs(\d{1,3})[ ._-]?e\d{1,4}\b|\b(\d{1,2})x\d{2,3}\b")   # S01E02, s01.e02, 1x02
+SEASON = re.compile(r"(?i)^(season[ ._-]*\d+|specials?|s\d{1,3})$")              # a season folder's name
+LIBRARIES = ("movies", "clean_movies", "tv", "clean_tv")                         # keys of the saved setting
+
+
+def load_libraries():
+    """The Plex library folders chosen in the window: {"movies", "clean_movies", "tv", "clean_tv"} (missing = not set)."""
+    try:
+        saved = json.loads((HERE / "profmute_gui.json").read_text()).get("libraries") or {}
+    except Exception:
+        return {}
+    return {k: str(saved[k]).strip() for k in LIBRARIES if isinstance(saved.get(k), str) and saved[k].strip()}
+
+
+def _key(p):
+    return os.path.normcase(os.path.abspath(str(p))).rstrip("\\/")
+
+
+def inside(path, root):
+    """path is root or somewhere below it (no resolving: a mapped network drive stays a drive letter)."""
+    if not root:
+        return False
+    p, r = _key(path), _key(root)
+    return p == r or p.startswith(r + os.sep)
+
+
+def _parts(path, root):
+    """The folder names from root down to path."""
+    return list(Path(os.path.relpath(os.path.abspath(str(path)), os.path.abspath(str(root)))).parts) \
+        if _key(path) != _key(root) else []
+
+
+def with_edition(name):
+    """name with ProfMute's edition tag: an edition it has already keeps it ({edition-Extended ProfMute})."""
+    m = re.search(r"\{edition-([^}]*)\}", name, re.IGNORECASE)
+    if m:
+        if EDITION.lower() in m.group(1).lower():
+            return name
+        return f"{name[:m.start()]}{{edition-{m.group(1).strip()} {EDITION}}}{name[m.end():]}"
+    return f"{name} {{edition-{EDITION}}}"
 
 
 def clean_stem(stem):
-    """The clean copy's name (no extension) for a movie or episode named stem.
-    A movie becomes a Plex edition, "Iron Man (2008) {edition-ProfMute}": Plex then lists it as a movie of its
-    own with its own watch progress, instead of a second copy of the original that shows up twice in Continue
-    Watching. An edition already in the name keeps it ("{edition-Extended}" -> "{edition-Extended ProfMute}"),
-    since Plex reads only one. A TV episode stays "<name>.clean": Plex has no editions for single episodes."""
-    if EPISODE.search(stem):
-        return stem + ".clean"
-    m = re.search(r"\{edition-([^}]*)\}", stem, re.IGNORECASE)
-    if m:
-        if EDITION.lower() in m.group(1).lower():
-            return stem
-        return f"{stem[:m.start()]}{{edition-{m.group(1).strip()} {EDITION}}}{stem[m.end():]}"
-    return f"{stem} {{edition-{EDITION}}}"
+    """The clean copy's file name (no extension) beside the original: a movie's edition name, or <episode>.clean
+    for an episode with no show folder to put it in."""
+    return stem + ".clean" if EPISODE.search(stem) else with_edition(stem)
 
 
-def clean_names(src):
-    """Where a clean copy of src may be: the current name first, then the name ProfMute used before 1.6.0."""
+def _title(name):
+    """A name cut down for comparing: the part before a year or tag, letters and digits only."""
+    return re.sub(r"[^a-z0-9]", "", re.split(r"[([{]", name.lower())[0])
+
+
+def is_episode(src, libraries=None):
+    """A TV episode (else a movie): inside the TV library, or (outside both libraries) S01E02 / 1x02 in its name."""
+    libs = libraries or {}
+    if inside(src, libs.get("tv")):
+        return True
+    if inside(src, libs.get("movies")):
+        return False
+    return EPISODE.search(Path(src).stem) is not None
+
+
+def _show(src, libs):
+    """An episode's show: (its show folder or None, the show's name, the folders below the show: season...)."""
     src = Path(src)
-    return [src.with_name(clean_stem(src.stem) + ".mkv"), src.with_name(src.stem + ".clean.mkv")]
+    m = EPISODE.search(src.stem)
+    season = int(m.group(1) or m.group(2)) if m else None
+    if inside(src, libs.get("tv")) and _parts(src.parent, libs["tv"]):
+        parts = _parts(src.parent, libs["tv"])
+        show, below = Path(libs["tv"]) / parts[0], parts[1:]
+    elif SEASON.match(src.parent.name) and src.parent.parent != src.parent.parent.parent:
+        show, below = src.parent.parent, [src.parent.name]
+    elif _title(src.parent.name) and _title(src.stem).startswith(_title(src.parent.name)) \
+            and src.parent != src.parent.parent:
+        show, below = src.parent, []
+    else:
+        show, below = None, []
+    name = show.name if show else (re.sub(r"[ ._-]+$", "", src.stem[:m.start()]).replace(".", " ").strip() if m else "")
+    if not below and season is not None:                  # Plex wants each episode in a season folder
+        below = [f"Season {season}"]
+    return show, name, below
+
+
+def _movie_folders(src, libs):
+    """The folder(s) a clean movie goes in, inside a clean library: those it is in inside the Movies library, else its
+    own folder (one named like it), else a new one named after it."""
+    src = Path(src)
+    if inside(src, libs.get("movies")) and _parts(src.parent, libs["movies"]):
+        return _parts(src.parent, libs["movies"])
+    if _title(src.parent.name) and _title(src.stem).startswith(_title(src.parent.name)):
+        return [src.parent.name]
+    return [src.stem.rstrip(". ") or src.stem]
+
+
+def clean_names(src, libraries=None, out_dir=None, keep_layout=False, root=None):
+    """Where the clean copy of src goes (first), then the other places a clean copy of it may already be (for
+    "skip movies that already have a clean copy"). out_dir: the batch's output folder (keep_layout: the folders
+    below root, the folder that was added, are made again inside it); else the clean library, else beside it."""
+    src, libs = Path(src), libraries or {}
+    if is_episode(src, libs):
+        show, name, below = _show(src, libs)
+        file = src.stem + ".mkv"
+        if out_dir and not keep_layout:
+            first = Path(out_dir) / (src.stem + ".clean.mkv")       # all in one folder: no show folder to mark
+        elif out_dir and name:
+            base = Path(out_dir)
+            if root and show and inside(show, root) and _key(show) != _key(root):
+                base = base.joinpath(*_parts(show.parent, root))
+            first = base.joinpath(with_edition(name), *below, file)
+        elif out_dir:
+            first = Path(out_dir) / (src.stem + ".clean.mkv")
+        elif libs.get("clean_tv") and name:
+            first = Path(libs["clean_tv"]).joinpath(with_edition(name), *below, file)
+        elif show:
+            first = show.parent.joinpath(with_edition(show.name), *below, file)
+        else:
+            first = src.with_name(src.stem + ".clean.mkv")
+        others = [show.parent.joinpath(with_edition(show.name), *below, file)] if show else []
+        if libs.get("clean_tv") and name:
+            others.append(Path(libs["clean_tv"]).joinpath(with_edition(name), *below, file))
+    else:
+        file = with_edition(src.stem) + ".mkv"
+        if out_dir and keep_layout and root and inside(src.parent, root) and _key(src.parent) != _key(root):
+            first = Path(out_dir).joinpath(*_parts(src.parent, root), file)
+        elif out_dir and keep_layout:
+            first = Path(out_dir) / (src.stem.rstrip(". ") or src.stem) / file
+        elif out_dir:
+            first = Path(out_dir) / file
+        elif libs.get("clean_movies"):
+            first = Path(libs["clean_movies"]).joinpath(*_movie_folders(src, libs), file)
+        else:
+            first = src.with_name(file)
+        others = [src.with_name(file)]
+        if libs.get("clean_movies"):
+            others.append(Path(libs["clean_movies"]).joinpath(*_movie_folders(src, libs), file))
+    others.append(src.with_name(src.stem + ".clean.mkv"))              # the name before 1.6.0
+    seen, out = set(), []
+    for p in [first] + others:
+        if _key(p) not in seen:
+            seen.add(_key(p))
+            out.append(p)
+    return out
+
+
+def is_clean_copy(path, libraries=None):
+    """A file ProfMute wrote (never input): named <name>.clean.*, carrying ProfMute's edition tag in its name or a
+    folder name above it, or inside a clean library."""
+    path, libs = Path(path), libraries or {}
+    name = path.name.lower()
+    if name.endswith(".clean" + path.suffix.lower()) or ".clean." in name:
+        return True
+    tag = re.compile(r"\{edition-[^}]*" + EDITION.lower() + r"[^}]*\}")
+    if any(tag.search(part.lower()) for part in path.parts):
+        return True
+    return inside(path, libs.get("clean_movies")) or inside(path, libs.get("clean_tv"))
 
 
 def find_subtitle(src, tmp):
@@ -1769,8 +1911,10 @@ def main():
     ap.add_argument("--srt", help="subtitle file to double-check against (default: auto-detect)")
     ap.add_argument("--no-srt", action="store_true", help="skip the subtitle double-check")
     ap.add_argument("--words", help="word list file (default: words.txt next to this program)")
-    ap.add_argument("--out", help="where to write the clean copy (default: \"<name> {edition-ProfMute}.mkv\" next to "
-                                     "the movie, so Plex lists it as an edition of its own; a TV episode: <name>.clean.mkv)")
+    ap.add_argument("--out", help="where to write the clean copy (default: \"<name> {edition-ProfMute}.mkv\", so Plex "
+                                     "lists it as an edition of its own, in the clean movie library set in the window, "
+                                     "else next to the movie; an episode: \"<show> {edition-ProfMute}\\Season N\\<name>.mkv\" "
+                                     "in the clean TV library, else next to the show's folder)")
     ap.add_argument("--out-srt", help="where to write the clean subtitles (default: <clean copy name>.en.srt next to it)")
     ap.add_argument("--log-dir", help='folder for the log (default: a "log" folder next to this program)')
     ap.add_argument("--pad-before", type=float, default=PAD_BEFORE, help="seconds muted before each word")
@@ -1816,7 +1960,7 @@ def main():
         sys.exit(f"file not found: {src}")
     if a.srt and not Path(a.srt).is_file():
         sys.exit(f"subtitle file not found: {a.srt}")
-    out = Path(a.out) if a.out else clean_names(src)[0]
+    out = Path(a.out) if a.out else clean_names(src, load_libraries())[0]
     log = (Path(a.log_dir) if a.log_dir else HERE / "log") / (src.stem + ".profmute.txt")
     if out.suffix.lower() != ".mkv":
         sys.exit(f"the output file must end in .mkv: {out}")

@@ -66,14 +66,16 @@ UNRESOLVED_TIP = ("An unresolved word is one the subtitles have but Whisper neve
                   "Off: nothing is muted. The lines are listed in the log under UNRESOLVED for you to check by ear.")
 OWN_FOLDER_TIP = ("On: the clean copies keep the folders they were in, below the folder you added, so a library "
                   "stays a library:\n\n"
-                  "     TV\\Show\\Season 01\\Episode.mkv\n"
-                  "     -> Output folder\\Show\\Season 01\\Episode.clean.mkv\n\n"
+                  "     TV\\Show\\Season 1\\Show S01E01.mkv\n"
+                  "     -> Output folder\\Show {edition-ProfMute}\\Season 1\\Show S01E01.mkv\n\n"
+                  "(A show's folder carries the edition tag: Plex keeps editions per show, not per episode.)\n"
                   "A movie with no folder of its own (added with Add files, or lying loose in the added folder) "
                   "gets one named after it:\n\n"
                   "     Output folder\\Iron Man\\Iron Man {edition-ProfMute}.mkv\n\n"
                   "The clean subtitles go next to each clean copy.\n"
                   "Off: every clean copy goes straight into the output folder.\n\n"
-                  "Needs an output folder.")
+                  "Only used with an output folder. Without one, clean copies go to your clean libraries "
+                  "(Plex libraries...).")
 LOG_BESIDE_TIP = ("The log lists every spot that was muted, with its time, plus the conflicts and unresolved words.\n\n"
                   "On: each movie's log is saved in the same folder as its clean copy.\n"
                   "Off: all logs go into the Log folder below, which starts as a \"log\" folder next to ProfMute.")
@@ -85,9 +87,10 @@ TIPS = {
            "becomes a conflict to decide.\n\nLeave empty and ProfMute uses a .srt next to the movie with the same name, "
            "or else the English subtitles inside the movie file.",
     "out": "Where the clean copy is saved: the movie with the words on your list muted.\n\n"
-           "Fills itself in as \"<movie name> {edition-ProfMute}.mkv\" next to the movie, so Plex lists it as an "
-           "edition of the movie with its own watch progress (a TV episode: <name>.clean.mkv, since Plex has no "
-           "editions for episodes). It is always an .mkv file.",
+           "Fills itself in as \"<movie name> {edition-ProfMute}.mkv\", so Plex lists it as an edition of the movie "
+           "with its own watch progress: in your clean movie library if you set one (Plex libraries...), else next "
+           "to the movie. An episode goes in \"<show> {edition-ProfMute}\\Season N\\\" under its own name, in your clean "
+           "TV library or else next to the show's folder. It is always an .mkv file.",
     "out_srt": "Where the clean subtitles are saved: the same subtitles with the words on your list deleted.\n\n"
                "Fills itself in next to the clean copy, under the name media players pair with it. "
                "Only written when the movie has subtitles.",
@@ -108,7 +111,8 @@ TIPS = {
     "set_subtitle": "Choose a subtitle file by hand for the movies selected in the list.",
     "remove": "Take the selected movies or folders off the list. Nothing is deleted from your disk.",
     "clear": "Empty the list. Nothing is deleted from your disk.",
-    "batch_out": "Where the clean copies of the batch are saved. Leave empty to put each one next to its own movie.",
+    "batch_out": "Where the clean copies of the batch are saved. Leave empty to send each one to your clean movie "
+                 "or TV library (Plex libraries...), or, without those, next to its own movie.",
     "log_dir": "The folder for logs when they are not put next to the clean copies (untick the box above).\n\n"
                "Starts as a \"log\" folder next to ProfMute.",
     "words": "The list of words and phrases to mute. It is a plain text file you can change.\n\n"
@@ -130,6 +134,9 @@ TIPS = {
     "start": "Clean the movie on the One movie tab, or every ticked movie in the Batch list, whichever tab is showing.",
     "cancel": "Stop the run. A clean copy that was only half written is deleted. Your original movie is never touched.",
     "dark": "Switch the window between dark and light colours.",
+    "libraries": "Where your Plex movies and TV shows are, and where their clean copies should go. Once set, every "
+                 "clean copy goes to the right clean library by itself: a movie into its own folder there, an "
+                 "episode into its show's folder and season folder. Remembered when ProfMute is closed.",
 }
 FADE_TIP = ("On: the sound fades out over a few hundredths of a second just before each muted word and fades "
             "back in just after it, so the mute starts and ends smoothly instead of with a click. The word itself "
@@ -266,12 +273,13 @@ def open_questions(data):
     return out
 
 
+LIBRARIES = {}   # the Plex library folders (profmute.load_libraries), kept up to date by the window
+
+
 def is_our_output(path):
-    """A file ProfMute wrote itself ("<name> {edition-ProfMute}.mkv", <name>.clean.mkv, their .en.srt): never
-    batch input."""
-    name = path.name.lower()
-    return (name.endswith(".clean" + path.suffix.lower()) or ".clean." in name
-            or re.search(r"\{edition-[^}]*" + profmute.EDITION.lower() + r"[^}]*\}", name) is not None)
+    """A file ProfMute wrote itself (see profmute.is_clean_copy: by its name, a tagged show folder, or being in a
+    clean library): never batch input."""
+    return profmute.is_clean_copy(path, LIBRARIES)
 
 
 def scan_folder(folder):
@@ -910,6 +918,9 @@ class App(ttk.Frame):
         self.model_rows = []
 
         settings = load_settings()
+        self.libraries = profmute.load_libraries()        # the Plex libraries: where clean copies go by default
+        LIBRARIES.clear()
+        LIBRARIES.update(self.libraries)
         for path, default in ((WORDS, profmute.DEFAULT_WORDS), (MODELS, profmute.DEFAULT_MODELS),
                               (VOICE_MODELS, profmute.DEFAULT_VOICE_MODELS)):
             if not path.exists():  # put the editable files where people will look for them
@@ -1007,7 +1018,8 @@ class App(ttk.Frame):
         back.pack(side="left", padx=10)
         Tooltip(back, TIPS["dock"])
         self.out_widgets += self.row(many, 2, "Output folder", self.batch_out, self.browse_batch_out,
-                                     "Leave empty to put each clean copy next to its own movie.", tip=TIPS["batch_out"])
+                                     "Leave empty to use your clean libraries (Plex libraries...), or else next to "
+                                     "each movie.", tip=TIPS["batch_out"])
         options = ttk.Frame(many)
         options.grid(row=4, column=1, columnspan=2, sticky="w", padx=8, pady=(4, 0))
         own = ttk.Checkbutton(options, text="Keep the folder layout in the output folder", variable=self.own_folder,
@@ -1127,7 +1139,11 @@ class App(ttk.Frame):
         ttk.Label(bar, textvariable=self.status).pack(side="left", padx=8)
         self.dark_box = ttk.Checkbutton(bar, text="Dark mode", variable=self.dark, command=self.dark_changed)
         self.dark_box.pack(side="right")
-        for w, tip in ((self.start_btn, "start"), (self.cancel_btn, "cancel"), (self.dark_box, "dark")):
+        self.libraries_btn = ttk.Button(bar, text="Plex libraries...", command=self.edit_libraries)
+        self.libraries_btn.pack(side="right", padx=12)
+        self.inputs.append(self.libraries_btn)
+        for w, tip in ((self.start_btn, "start"), (self.cancel_btn, "cancel"), (self.dark_box, "dark"),
+                       (self.libraries_btn, "libraries")):
             Tooltip(w, TIPS[tip])
 
         pane = ttk.Frame(self.split, padding=(0, 6, 0, 0))
@@ -1369,7 +1385,7 @@ class App(ttk.Frame):
         user's own choice."""
         movie = self.path(self.movie)
         if movie and self.path(self.out) in ("", self.auto_out):
-            self.auto_out = str(profmute.clean_names(movie)[0])
+            self.auto_out = str(profmute.clean_names(movie, self.libraries)[0])
             self.out.set(self.auto_out)
 
     def out_changed(self, *_):
@@ -1583,6 +1599,67 @@ class App(ttk.Frame):
         self.pop_btn.configure(text="Pop out list", command=self.pop_list)
         self.popped = False
 
+    def edit_libraries(self):
+        """The Plex libraries window: the four folders, saved in the settings (profmute.load_libraries reads them)."""
+        win = tk.Toplevel(self.root)
+        win.title("ProfMute - Plex libraries")
+        win.transient(self.root)
+        win.resizable(True, False)
+        if self.dark.get():
+            win.configure(background=DARK["bg"])
+        box = ttk.Frame(win, padding=18)
+        box.pack(fill="both", expand=True)
+        box.columnconfigure(1, weight=1)
+        ttk.Label(box, wraplength=640, justify="left", text=(
+            "Tell ProfMute where your Plex libraries are, and every clean copy goes to the right clean library by "
+            "itself, unless you choose an output folder for a batch.\n\n"
+            "A movie goes into its own folder in the clean movie library, as \"Movie (Year) {edition-ProfMute}.mkv\". "
+            "An episode goes into its show's folder and season folder in the clean TV library, as "
+            "\"Show {edition-ProfMute}\\Season 1\\<episode>.mkv\".\n\n"
+            "Anything in the TV library counts as an episode and anything in the movie library as a movie; a file from "
+            "anywhere else is an episode when its name has an episode number (S01E02 or 1x02).")).grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
+        rows = (("movies", "Movies"), ("clean_movies", "Clean movies"), ("tv", "TV shows"), ("clean_tv", "Clean TV shows"))
+        vars_ = {}
+        for r, (key, label) in enumerate(rows, 1):
+            var = vars_[key] = tk.StringVar(value=self.libraries.get(key, ""))
+            ttk.Label(box, text=label).grid(row=r, column=0, sticky="w", pady=4)
+            ttk.Entry(box, textvariable=var, width=60).grid(row=r, column=1, sticky="ew", padx=8)
+
+            def browse(var=var, label=label):
+                p = filedialog.askdirectory(parent=win, title=f"Choose the {label.lower()} library folder",
+                                            initialdir=self.path(var) or None)
+                if p:
+                    var.set(os.path.normpath(p))
+            ttk.Button(box, text="Browse...", command=browse).grid(row=r, column=2, sticky="ew")
+        ttk.Label(box, style="Hint.TLabel", text="Leave a clean library empty and those clean copies go next to "
+                                                 "their originals, as before.").grid(row=5, column=1, columnspan=2,
+                                                                                     sticky="w", padx=8, pady=(4, 0))
+
+        def save():
+            libs = {k: os.path.normpath(self.path(v)) for k, v in vars_.items() if self.path(v)}
+            missing = [label for key, label in rows if key in libs and not os.path.isdir(libs[key])]
+            if missing and not messagebox.askyesno("ProfMute", "These folders were not found: " + ", ".join(missing)
+                                                   + ".\n\nSave them anyway (a network drive that is offline)?", parent=win):
+                return
+            for a, b in (("movies", "clean_movies"), ("tv", "clean_tv")):
+                if a in libs and b in libs and profmute.inside(libs[b], libs[a]) or \
+                        a in libs and b in libs and profmute.inside(libs[a], libs[b]):
+                    return messagebox.showerror("ProfMute", "A clean library cannot be inside its original library "
+                                                "(or the other way round).", parent=win)
+            save_settings(libraries=libs)
+            self.libraries = profmute.load_libraries()
+            LIBRARIES.clear()
+            LIBRARIES.update(self.libraries)
+            self.movie_changed()
+            win.destroy()
+
+        buttons = ttk.Frame(box)
+        buttons.grid(row=6, column=0, columnspan=3, sticky="e", pady=(16, 0))
+        ttk.Button(buttons, text="Save", command=save).pack(side="left")
+        ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="left", padx=(8, 0))
+        win.grab_set()
+
     def browse_batch_out(self):
         p = filedialog.askdirectory(title="Choose the folder for the clean copies", initialdir=self.path(self.batch_out) or str(HERE))
         if p:
@@ -1704,8 +1781,10 @@ class App(ttk.Frame):
             return messagebox.showerror("ProfMute", "Tick at least one movie in the list first.")
         dry, out_dir = self.dry.get(), self.path(self.batch_out)
         own_folder, log_beside = self.own_folder.get(), self.log_beside.get()
-        if own_folder and not out_dir:
-            return messagebox.showerror("ProfMute", "Choose an output folder first.\n\n\"Keep the folder layout\" "
+        clean_libraries = self.libraries.get("clean_movies") or self.libraries.get("clean_tv")
+        if own_folder and not out_dir and not clean_libraries:
+            return messagebox.showerror("ProfMute", "Choose an output folder first, or set your clean libraries with "
+                                        "\"Plex libraries...\".\n\n\"Keep the folder layout\" "
                                         "makes the folders inside the output folder.")
         shared = self.shared_args(log_box=not log_beside)
         if not shared:
@@ -1715,17 +1794,14 @@ class App(ttk.Frame):
         for iid in rows:
             d = self.batch[iid]
             movie = d["movie"]
-            folder = Path(out_dir) if out_dir else movie.parent
-            if own_folder and d["root"] and movie.parent != d["root"]:   # TV\Show\Season 01\x -> Output\Show\Season 01\x
-                folder = folder / movie.parent.relative_to(d["root"])
-            elif own_folder:   # Output\Iron Man\Iron Man {edition-ProfMute}.mkv (a folder name cannot end in . or space)
-                folder = folder / (movie.stem.rstrip(". ") or movie.stem)
-            out, before = (folder / p.name for p in profmute.clean_names(movie))   # before: the pre-1.6.0 name
+            # the output folder if one is chosen, else the clean library (Plex libraries...), else beside the movie;
+            # the other places are where a clean copy made earlier may be (other settings, names before 1.6.0)
+            out, *before = profmute.clean_names(movie, self.libraries, out_dir, own_folder, d["root"])
             if not movie.is_file():
                 self.show_row(iid, "Movie file is missing")
             elif d["srt"] and not os.path.isfile(d["srt"]):
                 self.show_row(iid, "Subtitle file is missing")
-            elif not dry and self.skip_done.get() and (out.exists() or before.exists()):
+            elif not dry and self.skip_done.get() and any(p.exists() for p in [out] + before):
                 self.show_row(iid, "Skipped: clean copy exists")
             else:
                 cmd = self.command(movie) + shared + (["--srt", d["srt"]] if d["srt"] else []) + \

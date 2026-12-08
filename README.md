@@ -83,14 +83,15 @@ maximise or move to another screen (close it to put the list back). ProfMute rem
 
 **Add files...** adds single movies, already ticked. Subtitle files next to a movie are picked up
 by name; a subtitle file from another folder is matched to the movie with the same name, or assign
-one with **Set subtitle...**. Each clean copy goes next to its own movie unless you choose an
-output folder.
+one with **Set subtitle...**. Each clean copy goes to your clean library (see
+[Plex libraries](#plex-libraries)) unless you choose an output folder; with neither, it goes next to
+its own movie.
 
 With an output folder, "Keep the folder layout in the output folder" (on by default) recreates
 the folders below the one you added, so a library stays a library:
 
 ```
-TV\Show\Season 01\Show S01E01.mkv           ->  Output\Show\Season 01\Show S01E01.clean.mkv
+TV\Show\Season 1\Show S01E01.mkv             ->  Output\Show {edition-ProfMute}\Season 1\Show S01E01.mkv
 Movies\Iron Man (2008)\Iron Man (2008).mkv   ->  Output\Iron Man (2008)\Iron Man (2008) {edition-ProfMute}.mkv
 ```
 
@@ -119,8 +120,39 @@ ProfMute until each clean copy is written (ones never used are removed after a m
 Unticked, each movie is listened to, asked about and written before the next one starts, so the
 batch waits for you at every movie with questions.
 
-If you use Plex, Jellyfin or Emby, point the output folder at a library folder and the clean copies
-show up after its next scan.
+### Plex libraries
+
+Press **Plex libraries...** (next to Dark mode) and tell ProfMute where four folders are: your
+movie library, the library for clean movies, your TV library and the library for clean TV shows.
+ProfMute remembers them. From then on every clean copy goes to the right clean library by itself,
+unless you choose an output folder for a batch:
+
+```
+Movies\Iron Man (2008)\Iron Man (2008).mkv
+  ->  Clean Movies\Iron Man (2008)\Iron Man (2008) {edition-ProfMute}.mkv
+TV Shows\1883\Season 1\1883 S01E01 1883.mkv
+  ->  Clean TV Shows\1883 {edition-ProfMute}\Season 1\1883 S01E01 1883.mkv
+```
+
+- **Movie or episode?** Anything in your TV library is an episode and anything in your movie library
+  a movie. A file from anywhere else (another library, a download) is an episode when its name has an
+  episode number (`S01E02` or `1x02`), else a movie.
+- **A movie** goes into the folder it has in the movie library (or its own folder, or a new one
+  named after it).
+- **An episode** goes into its show's folder and season folder. When the original has no season
+  folder, one is made from the episode number (`Season 2`).
+- **The `{edition-ProfMute}` tag** makes Plex list the clean movie or show as an edition with its own
+  watch progress, instead of a second copy that shows up twice in Continue Watching. Plex keeps
+  editions for whole shows, not single episodes, so for TV the tag is on the show's folder. TV
+  show editions are new in Plex (2026); Plex says they need Plex Pass and Plex Media Server 1.43.3 or
+  newer.
+- **A clean library left empty:** those clean copies go next to their originals, as before. An
+  episode then goes in a `Show {edition-ProfMute}` folder next to the show's own folder.
+- Clean libraries are never searched for movies to clean, and neither is anything in a folder tagged
+  `{edition-ProfMute}`, so you can add your whole Plex folder to a batch.
+
+Jellyfin and Emby users: point the output folder at a library folder and the clean copies show up
+after its next scan.
 
 ### Options
 
@@ -429,10 +461,11 @@ the `voice-models` folder the first time it is used. The first line of the file 
   copied as they are; only the cleaned audio track is re-encoded (AAC). The `{edition-ProfMute}`
   tag makes Plex list the clean copy as an edition of the movie, with its own watch progress, instead
   of a second copy of it that shows up twice in Continue Watching. A movie that already has an
-  edition keeps it: `{edition-Extended}` becomes `{edition-Extended ProfMute}`. A TV episode (a name
-  with `S01E02` or `1x02` in it) is named `<episode>.clean.mkv` instead, since Plex has no editions
-  for single episodes. Clean copies made before 1.6.0 are named `<movie>.clean.mkv`; "Skip movies
-  that already have a clean copy" knows both names.
+  edition keeps it: `{edition-Extended}` becomes `{edition-Extended ProfMute}`. An episode keeps its
+  own name and goes in `<show> {edition-ProfMute}\Season N\` (see [Plex libraries](#plex-libraries)
+  for where); only an episode with no show folder to go in, or a batch writing everything into one
+  output folder, gets `<episode>.clean.mkv`. Clean copies made before 1.6.0 are named
+  `<movie>.clean.mkv`; "Skip movies that already have a clean copy" knows every name and place.
 - `<clean copy name>.en.srt`: the subtitles with the words deleted (or, with **Speak a clean word**, the
   spoken word in their place). The lines and their timing are the original file's, shifted only when
   the whole file runs early or late. Media players and Plex pick it up by its name. **The subtitle tracks inside the clean `.mkv` are copies of the originals and still
