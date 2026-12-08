@@ -1,6 +1,22 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 - 2026-12-08
+
+### Changed
+
+- **Clean copies of movies are now Plex editions:** `Iron Man (2008) {edition-ProfMute}.mkv`
+  instead of `Iron Man (2008).clean.mkv`, and the subtitles `Iron Man (2008) {edition-ProfMute}.en.srt`.
+  Plex used to take the clean copy for a second copy of the same movie, so a movie you were
+  watching showed up twice in Continue Watching. With the tag, Plex lists the clean copy as an
+  edition of the movie with its own watch progress. Checked on a Plex server: the renamed copy shows
+  up as a movie of its own.
+  - A movie that already has an edition keeps it: `{edition-Extended}` becomes
+    `{edition-Extended ProfMute}` (Plex reads only one tag).
+  - TV episodes (a name with `S01E02` or `1x02` in it) keep `<episode>.clean.mkv`: Plex has no
+    editions for single episodes.
+  - "Skip movies that already have a clean copy" recognises both the new name and the old one.
+  - Copies you made earlier keep their old names. To change them, rename the `.mkv` and its
+    `.en.srt` the same way. Plex then sees a new movie, so that copy's watch progress starts again.
 
 ### Fixed
 

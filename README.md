@@ -90,12 +90,12 @@ With an output folder, "Keep the folder layout in the output folder" (on by defa
 the folders below the one you added, so a library stays a library:
 
 ```
-TV\Show\Season 01\Episode.mkv         ->  Output\Show\Season 01\Episode.clean.mkv
-Movies\Iron Man (2008)\Iron Man.mkv   ->  Output\Iron Man (2008)\Iron Man.clean.mkv
+TV\Show\Season 01\Show S01E01.mkv           ->  Output\Show\Season 01\Show S01E01.clean.mkv
+Movies\Iron Man (2008)\Iron Man (2008).mkv   ->  Output\Iron Man (2008)\Iron Man (2008) {edition-ProfMute}.mkv
 ```
 
 A movie without a folder of its own (added with **Add files...**, or lying loose in the added
-folder) gets one named after it, as in `Output\Iron Man\Iron Man.clean.mkv`.
+folder) gets one named after it, as in `Output\Iron Man (2008)\Iron Man (2008) {edition-ProfMute}.mkv`.
 
 Only ticked movies run, one after another. One failing does not stop the rest, and movies that
 already have a clean copy are skipped, so an interrupted batch can simply be started again.
@@ -425,9 +425,15 @@ the `voice-models` folder the first time it is used. The first line of the file 
 
 ## What you get
 
-- `<movie>.clean.mkv`: the copy with the words muted. Video and other tracks are copied as they
-  are; only the cleaned audio track is re-encoded (AAC).
-- `<movie>.clean.en.srt`: the subtitles with the words deleted (or, with **Speak a clean word**, the
+- `<movie> {edition-ProfMute}.mkv`: the copy with the words muted. Video and other tracks are
+  copied as they are; only the cleaned audio track is re-encoded (AAC). The `{edition-ProfMute}`
+  tag makes Plex list the clean copy as an edition of the movie, with its own watch progress, instead
+  of a second copy of it that shows up twice in Continue Watching. A movie that already has an
+  edition keeps it: `{edition-Extended}` becomes `{edition-Extended ProfMute}`. A TV episode (a name
+  with `S01E02` or `1x02` in it) is named `<episode>.clean.mkv` instead, since Plex has no editions
+  for single episodes. Clean copies made before 1.6.0 are named `<movie>.clean.mkv`; "Skip movies
+  that already have a clean copy" knows both names.
+- `<clean copy name>.en.srt`: the subtitles with the words deleted (or, with **Speak a clean word**, the
   spoken word in their place). The lines and their timing are the original file's, shifted only when
   the whole file runs early or late. Media players and Plex pick it up by its name. **The subtitle tracks inside the clean `.mkv` are copies of the originals and still
   contain the words**, so select the `.srt` when watching.

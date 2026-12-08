@@ -70,7 +70,7 @@ OWN_FOLDER_TIP = ("On: the clean copies keep the folders they were in, below the
                   "     -> Output folder\\Show\\Season 01\\Episode.clean.mkv\n\n"
                   "A movie with no folder of its own (added with Add files, or lying loose in the added folder) "
                   "gets one named after it:\n\n"
-                  "     Output folder\\Iron Man\\Iron Man.clean.mkv\n\n"
+                  "     Output folder\\Iron Man\\Iron Man {edition-ProfMute}.mkv\n\n"
                   "The clean subtitles go next to each clean copy.\n"
                   "Off: every clean copy goes straight into the output folder.\n\n"
                   "Needs an output folder.")
@@ -85,7 +85,9 @@ TIPS = {
            "becomes a conflict to decide.\n\nLeave empty and ProfMute uses a .srt next to the movie with the same name, "
            "or else the English subtitles inside the movie file.",
     "out": "Where the clean copy is saved: the movie with the words on your list muted.\n\n"
-           "Fills itself in as <movie name>.clean.mkv next to the movie. It is always an .mkv file.",
+           "Fills itself in as \"<movie name> {edition-ProfMute}.mkv\" next to the movie, so Plex lists it as an "
+           "edition of the movie with its own watch progress (a TV episode: <name>.clean.mkv, since Plex has no "
+           "editions for episodes). It is always an .mkv file.",
     "out_srt": "Where the clean subtitles are saved: the same subtitles with the words on your list deleted.\n\n"
                "Fills itself in next to the clean copy, under the name media players pair with it. "
                "Only written when the movie has subtitles.",
@@ -265,9 +267,11 @@ def open_questions(data):
 
 
 def is_our_output(path):
-    """A file ProfMute wrote itself (<name>.clean.mkv, <name>.clean.en.srt): never batch input."""
+    """A file ProfMute wrote itself ("<name> {edition-ProfMute}.mkv", <name>.clean.mkv, their .en.srt): never
+    batch input."""
     name = path.name.lower()
-    return name.endswith(".clean" + path.suffix.lower()) or ".clean." in name
+    return (name.endswith(".clean" + path.suffix.lower()) or ".clean." in name
+            or re.search(r"\{edition-[^}]*" + profmute.EDITION.lower() + r"[^}]*\}", name) is not None)
 
 
 def scan_folder(folder):
@@ -1361,11 +1365,11 @@ class App(ttk.Frame):
             self.out_srt.set(os.path.normpath(p))
 
     def movie_changed(self, *_):
-        """Suggest <name>.clean.mkv next to the movie, unless the output box holds the user's own choice."""
+        """Suggest the clean copy's name next to the movie (profmute.clean_stem), unless the output box holds the
+        user's own choice."""
         movie = self.path(self.movie)
         if movie and self.path(self.out) in ("", self.auto_out):
-            p = Path(movie)
-            self.auto_out = str(p.with_name(p.stem + ".clean.mkv"))
+            self.auto_out = str(profmute.clean_names(movie)[0])
             self.out.set(self.auto_out)
 
     def out_changed(self, *_):
@@ -1714,14 +1718,14 @@ class App(ttk.Frame):
             folder = Path(out_dir) if out_dir else movie.parent
             if own_folder and d["root"] and movie.parent != d["root"]:   # TV\Show\Season 01\x -> Output\Show\Season 01\x
                 folder = folder / movie.parent.relative_to(d["root"])
-            elif own_folder:   # Output\Iron Man\Iron Man.clean.mkv (a folder name cannot end in a dot or a space)
+            elif own_folder:   # Output\Iron Man\Iron Man {edition-ProfMute}.mkv (a folder name cannot end in . or space)
                 folder = folder / (movie.stem.rstrip(". ") or movie.stem)
-            out = folder / (movie.stem + ".clean.mkv")
+            out, before = (folder / p.name for p in profmute.clean_names(movie))   # before: the pre-1.6.0 name
             if not movie.is_file():
                 self.show_row(iid, "Movie file is missing")
             elif d["srt"] and not os.path.isfile(d["srt"]):
                 self.show_row(iid, "Subtitle file is missing")
-            elif not dry and self.skip_done.get() and out.exists():
+            elif not dry and self.skip_done.get() and (out.exists() or before.exists()):
                 self.show_row(iid, "Skipped: clean copy exists")
             else:
                 cmd = self.command(movie) + shared + (["--srt", d["srt"]] if d["srt"] else []) + \

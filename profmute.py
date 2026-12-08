@@ -5,10 +5,11 @@ Usage:  uv run python profmute.py "C:\\path\\movie.mkv" [--dry] [--srt subs.srt 
                                  [--pad-before 0.02] [--pad-after 0.30] [--device auto|cuda|cpu]
                                  [--confirm] [--conflicts ask|auto] [--unresolved ask|leave]
                                  [--no-fade] [--all-channels] [--no-front-check] [--no-separate] [--voice-model NAME]
-Output: <name>.clean.mkv next to the original (or --out), and a log of the muted words,
+Output: "<name> {edition-ProfMute}.mkv" next to the original (or --out; a TV episode: <name>.clean.mkv),
+        and a log of the muted words,
         <name>.profmute.txt, in a "log" folder next to this program (or --log-dir).
         The original file is never modified.
-        When subtitles are available, also <name>.clean.en.srt next to the clean copy (or --out-srt):
+        When subtitles are available, also <clean copy name>.en.srt next to the clean copy (or --out-srt):
         the same subtitles with the profanity deleted.
 For a window instead of a command line, run profmute_gui.py (or double-click ProfMute.exe).
 
@@ -26,7 +27,7 @@ import argparse, bisect, gc, hashlib, json, os, re, secrets, shutil, subprocess,
 from collections import Counter
 from pathlib import Path
 
-__version__ = "1.5.2"
+__version__ = "1.6.0"
 HERE = Path(__file__).resolve().parent
 
 # --- make the pip-installed CUDA DLLs visible (Windows) ---
@@ -858,6 +859,32 @@ def sidecar_srt(src):
         if p.is_file():
             return p
     return None
+
+
+EDITION = "ProfMute"
+EPISODE = re.compile(r"(?i)\bs\d{1,3}[ ._-]?e\d{1,4}\b|\b\d{1,2}x\d{2,3}\b")   # S01E02, s01.e02, 1x02
+
+
+def clean_stem(stem):
+    """The clean copy's name (no extension) for a movie or episode named stem.
+    A movie becomes a Plex edition, "Iron Man (2008) {edition-ProfMute}": Plex then lists it as a movie of its
+    own with its own watch progress, instead of a second copy of the original that shows up twice in Continue
+    Watching. An edition already in the name keeps it ("{edition-Extended}" -> "{edition-Extended ProfMute}"),
+    since Plex reads only one. A TV episode stays "<name>.clean": Plex has no editions for single episodes."""
+    if EPISODE.search(stem):
+        return stem + ".clean"
+    m = re.search(r"\{edition-([^}]*)\}", stem, re.IGNORECASE)
+    if m:
+        if EDITION.lower() in m.group(1).lower():
+            return stem
+        return f"{stem[:m.start()]}{{edition-{m.group(1).strip()} {EDITION}}}{stem[m.end():]}"
+    return f"{stem} {{edition-{EDITION}}}"
+
+
+def clean_names(src):
+    """Where a clean copy of src may be: the current name first, then the name ProfMute used before 1.6.0."""
+    src = Path(src)
+    return [src.with_name(clean_stem(src.stem) + ".mkv"), src.with_name(src.stem + ".clean.mkv")]
 
 
 def find_subtitle(src, tmp):
@@ -1742,7 +1769,8 @@ def main():
     ap.add_argument("--srt", help="subtitle file to double-check against (default: auto-detect)")
     ap.add_argument("--no-srt", action="store_true", help="skip the subtitle double-check")
     ap.add_argument("--words", help="word list file (default: words.txt next to this program)")
-    ap.add_argument("--out", help="where to write the clean copy (default: <name>.clean.mkv next to the movie)")
+    ap.add_argument("--out", help="where to write the clean copy (default: \"<name> {edition-ProfMute}.mkv\" next to "
+                                     "the movie, so Plex lists it as an edition of its own; a TV episode: <name>.clean.mkv)")
     ap.add_argument("--out-srt", help="where to write the clean subtitles (default: <clean copy name>.en.srt next to it)")
     ap.add_argument("--log-dir", help='folder for the log (default: a "log" folder next to this program)')
     ap.add_argument("--pad-before", type=float, default=PAD_BEFORE, help="seconds muted before each word")
@@ -1788,7 +1816,7 @@ def main():
         sys.exit(f"file not found: {src}")
     if a.srt and not Path(a.srt).is_file():
         sys.exit(f"subtitle file not found: {a.srt}")
-    out = Path(a.out) if a.out else src.with_name(src.stem + ".clean.mkv")
+    out = Path(a.out) if a.out else clean_names(src)[0]
     log = (Path(a.log_dir) if a.log_dir else HERE / "log") / (src.stem + ".profmute.txt")
     if out.suffix.lower() != ".mkv":
         sys.exit(f"the output file must end in .mkv: {out}")
