@@ -17,6 +17,11 @@
 - `--keep-review`: with `--from-review`, keep the saved analysis after writing.
 - `--sound-only`: write only the cleaned audio track, lossless (FLAC), instead of a clean copy.
 
+### Changed
+
+- The installer and uninstaller ask you to close ProfMute first, so no file is in use while they
+  work.
+
 ## 1.7.0 - 2026-12-08
 
 ### Added

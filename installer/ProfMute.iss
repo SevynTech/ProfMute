@@ -18,6 +18,8 @@ AppSupportURL=https://github.com/SevynTech/ProfMute/issues
 DefaultDirName={autopf}\ProfMute
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+; held by an open ProfMute window (profmute_gui.main): setup and uninstall ask to close ProfMute first
+AppMutex=SevynTech.ProfMute
 ; Redirection Guard is inherited by the download step below, where uv makes a folder link for
 ; Python and would then be refused access to its own link (error 448). The guard protects
 ; installers that run as administrator; this one never does, so nothing is given up.

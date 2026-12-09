@@ -2482,6 +2482,8 @@ def main():
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ProfMute")
+        # held while ProfMute is open: its installer and uninstaller (AppMutex) ask to close it first
+        _running_mark = ctypes.windll.kernel32.CreateMutexW(None, False, "SevynTech.ProfMute")
     except Exception:
         pass
     familycut = None   # profmute_gui.py --familycut <request.json>: opened by FamilyCut (App.enter_familycut)
