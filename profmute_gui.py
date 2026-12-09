@@ -18,6 +18,7 @@ except ImportError:  # not on Windows: no sounds
     winsound = None
 
 import profmute  # for its defaults and file lookups; the work itself runs in a separate process
+import plexscan  # the Plex server: asked to scan each new clean copy's folder
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "profmute.py"
@@ -206,6 +207,65 @@ def save_settings(**changes):
         SETTINGS.write_text(json.dumps({**load_settings(), **changes}))
     except OSError:
         pass  # not being able to remember a choice is no reason to complain
+
+
+def plex_rows(box, row, plex, product):
+    """The Plex server rows of a settings window (grid rows row .. row+5, 3 columns): address, token (hidden unless
+    "Show"), and a Test button. -> (address var, token var, status var). The same in FamilyCut's Settings."""
+    ttk.Label(box, text="Plex server (optional)", style="Big.TLabel").grid(row=row, column=0, columnspan=3,
+                                                                           sticky="w", pady=(18, 4))
+    ttk.Label(box, wraplength=640, justify="left", text=(
+        f"Plex often does not notice new files on a network drive by itself. Give {product} your Plex server's address "
+        f"and token, and after each clean copy it asks Plex to scan just that copy's folder, so it shows up within "
+        f"seconds. Only your own server is contacted.")).grid(row=row + 1, column=0, columnspan=3, sticky="w")
+    url, token, status = tk.StringVar(value=plex.get("url", "")), tk.StringVar(value=plex.get("token", "")), tk.StringVar()
+    ttk.Label(box, text="Address").grid(row=row + 2, column=0, sticky="w", pady=(8, 4))
+    ttk.Entry(box, textvariable=url, width=60).grid(row=row + 2, column=1, sticky="ew", padx=8, pady=(8, 4))
+    ttk.Label(box, text="Token").grid(row=row + 3, column=0, sticky="w", pady=4)
+    entry = ttk.Entry(box, textvariable=token, width=60, show="•")
+    entry.grid(row=row + 3, column=1, sticky="ew", padx=8)
+    shown = tk.BooleanVar(value=False)
+    ttk.Checkbutton(box, text="Show", variable=shown,
+                    command=lambda: entry.configure(show="" if shown.get() else "•")).grid(row=row + 3, column=2,
+                                                                                               sticky="w")
+    ttk.Label(box, style="Hint.TLabel", wraplength=560, justify="left", text=(
+        "The address is like 192.168.1.20; Plex's usual port, 32400, is added. If your server uses another port, add it "
+        "after a colon: 192.168.1.20:32401. " + plexscan.TOKEN_HELP)).grid(
+        row=row + 4, column=1, columnspan=2, sticky="w", padx=8, pady=(4, 0))
+
+    def test():
+        try:
+            address, key = plexscan.server_url(url.get()), token.get().strip()
+        except plexscan.PlexError as e:
+            return status.set(str(e))
+        if not address or not key:
+            return status.set("Fill in both the address and the token first.")
+        status.set("Asking Plex...")
+        button.state(["disabled"])
+        answer = []
+
+        def work():
+            try:
+                name, titles = plexscan.check(address, key, product)
+                answer.append(f"Connected to \"{name}\". Its libraries: " + (", ".join(titles) or "none") + ".")
+            except plexscan.PlexError as e:
+                answer.append(str(e))
+        threading.Thread(target=work, daemon=True).start()
+
+        def wait():
+            if not box.winfo_exists():
+                return
+            if not answer:
+                return box.after(100, wait)
+            status.set(answer[0])
+            button.state(["!disabled"])
+        box.after(100, wait)
+
+    button = ttk.Button(box, text="Test", command=test)
+    button.grid(row=row + 5, column=0, sticky="w", pady=(8, 0))
+    ttk.Label(box, textvariable=status, wraplength=560, justify="left").grid(row=row + 5, column=1, columnspan=2,
+                                                                            sticky="w", padx=8, pady=(8, 0))
+    return url, token, status
 
 
 def saved_dark():
@@ -885,9 +945,10 @@ class Transcript:
 
 
 class App(ttk.Frame):
-    def __init__(self, root):
+    def __init__(self, root, familycut=None):
         super().__init__(root, padding=12)
         self.root = root
+        self.fc = familycut      # FamilyCut's request when it opened this window (see enter_familycut), else None
         self.proc = None
         self.q = queue.Queue()   # from the worker threads: text, an exit code, or a ("kind", data) message
         self.auto_out = ""       # the output paths we filled in ourselves, so we know when to refresh them
@@ -1125,6 +1186,8 @@ class App(ttk.Frame):
             box.grid(row=r, column=c, sticky="w", padx=(0, 36), pady=(0 if r == 0 else 4, 0))
             if var is self.speak:
                 self.speak_box = box
+            if var in (self.review_transcript, self.dry):
+                self.fixed_for_familycut = getattr(self, "fixed_for_familycut", []) + [box]
                 if not self.separate.get():   # speaking needs the voice removal
                     box.configure(state="disabled")
             Tooltip(box, tip)
@@ -1171,6 +1234,98 @@ class App(ttk.Frame):
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.poll)
         threading.Thread(target=self.fetch_models, daemon=True).start()
+        if self.fc:
+            self.enter_familycut()
+
+    # ------------------------------------------------------------ opened by FamilyCut
+
+    def enter_familycut(self):
+        """FamilyCut (the scene cutter) asked for this movie's language to be cleaned: the One movie tab with the
+        movie filled in, every setting as usual, and on Start: listen, the questions, the transcript (always, with
+        FamilyCut's own word swaps already in it), and then, instead of writing a clean copy, the saved analysis
+        and the command that writes from it go back to FamilyCut, which writes the sound when it makes its copy.
+        The request (a JSON file): movie, srt, title, review (where the analysis is kept), out and out_srt (where
+        the write goes later), seed (FamilyCut's word swaps: [{"start", "end", "words", "say", "near"}]) and
+        result (where the answer goes; written only when the transcript is done)."""
+        fc = self.fc
+        self.root.title(f"ProfMute {profmute.__version__} - for FamilyCut")
+        self.movie.set(fc["movie"])
+        self.srt.set(fc.get("srt") or "")
+        self.out.set(fc["out"])
+        self.out_srt.set(fc.get("out_srt") or "")
+        self.tabs.select(0)
+        self.review_transcript.set(True)     # (not saved: ProfMute on its own keeps the user's choice)
+        self.dry.set(False)
+        self.familycut_lock()
+        swaps = [s for s in fc.get("seed") or [] if s.get("say")]
+        note = ttk.Label(self, style="Hint.TLabel", wraplength=900, justify="left", text=(
+            f"FamilyCut sent {fc.get('title') or Path(fc['movie']).name}. Check the settings below and press Start. "
+            "ProfMute listens, asks you about the words it is not sure of, and shows you the transcript to check; "
+            "FamilyCut makes the clean copy afterwards, with its scenes cut, so nothing is written here."
+            + (f"\n\nFamilyCut has {len(swaps)} word(s) to say instead (in the transcript in purple). They are said "
+               "only with \"Speak a clean word in the actor's voice\" ticked; otherwise they are muted." if swaps else "")
+        ))
+        note.pack(before=self.split, fill="x", pady=(0, 8))
+        note.bind("<Configure>", lambda e: note.configure(wraplength=max(300, e.width - 8)))   # as wide as the window
+        self.status.set("For FamilyCut: check the settings, then press Start.")
+
+    def familycut_lock(self):
+        """For FamilyCut, one movie and no output to choose: FamilyCut decides where the sound goes."""
+        self.tabs.tab(1, state="disabled")
+        for w in self.out_widgets + getattr(self, "fixed_for_familycut", []):   # (the transcript always, no preview)
+            w.configure(state="disabled")
+
+    def seed_familycut(self, job):
+        """FamilyCut's word swaps go into the saved analysis as transcript changes, on the words Whisper heard
+        (profmute.find_phrase), once each: one taken out in the transcript does not come back next time."""
+        data = read_review(job["review"])
+        if not data:
+            return
+        picks = data.get("picks") or {}
+        seeded = data.get("familycut_seeded") or []
+        done = {(s["key"]) for s in seeded}
+        added = 0
+        for s in self.fc.get("seed") or []:
+            key = f"{s['start']:.2f}|{s['words'].lower()}|{s.get('say') or ''}"
+            if key in done:
+                continue
+            hit = profmute.find_phrase(data["words"], s["words"], s["start"], s["end"], s.get("near"))
+            if hit is None:
+                self.write(f"    FamilyCut's change at {profmute.stamp(s['start'])[:8]} (\"{s['words']}\"): not heard "
+                           "there, so it is not in the transcript. Find it there yourself if it is said.\n")
+                continue
+            a, b = hit
+            ws, we = data["words"][a][0], data["words"][b][1]
+            heard = " ".join(str(data["words"][k][2]).strip() for k in range(a, b + 1))
+            if not any(m[0] < we and ws < m[1] for m in picks.get("mute", [])):
+                picks.setdefault("mute", []).append([ws, we, heard] + ([s["say"]] if s.get("say") else []))
+                added += 1
+            seeded.append({"key": key, "start": ws, "end": we, "heard": heard, "say": s.get("say") or ""})
+        data["picks"], data["familycut_seeded"] = picks, seeded
+        profmute.save_review(job["review"], data)
+        if added:
+            self.write(f"    {added} change(s) from FamilyCut put in the transcript.\n")
+
+    def familycut_done(self, jobs):
+        """The transcript is checked: the answer goes back to FamilyCut and the window closes."""
+        job = jobs[0] if jobs else None
+        data = read_review(job["review"]) if job else None
+        if not data:
+            self.status.set("The analysis was not saved; press Start again.")
+            return self.set_running(False)
+        speak = "--speak" in job["write_cmd"]
+        hits, _ = profmute.apply_picks(profmute.review_mutes(data)[0], data.get("picks") or {}, speak)
+        result = {"version": 1, "profmute": profmute.__version__, "review": job["review"],
+                  "write_cmd": job["write_cmd"], "speak": speak, "spots": len(hits),
+                  # with --speak every spot gets a clean word except one you only muted in the transcript (PICKED)
+                  "said": sum(1 for h in hits if h[3] != profmute.PICKED) if speak else 0,
+                  "seeded": data.get("familycut_seeded") or []}
+        profmute.save_review(self.fc["result"], result)
+        self.write(f"\n===== Done: {len(hits)} spot(s) to clean. Back to FamilyCut. =====\n")
+        self.status.set("Done. Back to FamilyCut.")
+        self.jobs, self.job, self.later = [], None, None
+        self.set_running(False)
+        self.root.after(1200, self.close)
 
     def row(self, parent, r, label, var, browse, hint=None, tip=None):
         name = ttk.Label(parent, text=label)
@@ -1635,8 +1790,16 @@ class App(ttk.Frame):
         ttk.Label(box, style="Hint.TLabel", text="Leave a clean library empty and those clean copies go next to "
                                                  "their originals, as before.").grid(row=5, column=1, columnspan=2,
                                                                                      sticky="w", padx=8, pady=(4, 0))
+        plex_url, plex_token, plex_status = plex_rows(box, 6, profmute.load_plex(), "ProfMute")
 
         def save():
+            try:
+                url, token = plexscan.server_url(plex_url.get()), plex_token.get().strip()
+            except plexscan.PlexError as e:
+                return messagebox.showerror("ProfMute", str(e), parent=win)
+            if bool(url) != bool(token):
+                return messagebox.showerror("ProfMute", "For the Plex server, fill in both the address and the "
+                                            "token, or leave both empty.", parent=win)
             libs = {k: os.path.normpath(self.path(v)) for k, v in vars_.items() if self.path(v)}
             missing = [label for key, label in rows if key in libs and not os.path.isdir(libs[key])]
             if missing and not messagebox.askyesno("ProfMute", "These folders were not found: " + ", ".join(missing)
@@ -1647,7 +1810,7 @@ class App(ttk.Frame):
                         a in libs and b in libs and profmute.inside(libs[a], libs[b]):
                     return messagebox.showerror("ProfMute", "A clean library cannot be inside its original library "
                                                 "(or the other way round).", parent=win)
-            save_settings(libraries=libs)
+            save_settings(libraries=libs, plex={"url": url, "token": token} if url else {})
             self.libraries = profmute.load_libraries()
             LIBRARIES.clear()
             LIBRARIES.update(self.libraries)
@@ -1655,7 +1818,7 @@ class App(ttk.Frame):
             win.destroy()
 
         buttons = ttk.Frame(box)
-        buttons.grid(row=6, column=0, columnspan=3, sticky="e", pady=(16, 0))
+        buttons.grid(row=12, column=0, columnspan=3, sticky="e", pady=(16, 0))
         ttk.Button(buttons, text="Save", command=save).pack(side="left")
         ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="left", padx=(8, 0))
         win.grab_set()
@@ -1721,6 +1884,8 @@ class App(ttk.Frame):
         return [self.python(), "-u", str(SCRIPT), str(movie)]
 
     def start(self):
+        if self.fc:
+            self.dry.set(False)       # FamilyCut needs the analysis, not a preview
         if self.tabs.index("current") == 1:
             return self.start_batch()
         movie, srt, out, out_srt = (self.path(v) for v in (self.movie, self.srt, self.out, self.out_srt))
@@ -1766,6 +1931,8 @@ class App(ttk.Frame):
             cmd += ["--out", out] + (["--out-srt", out_srt] if out_srt else [])
         jobs = [{"cmd": cmd, "out": out, "title": os.path.basename(movie), "movie": movie}]
         self.later = None
+        if self.fc:                                     # for FamilyCut: always in rounds, with the transcript
+            self.review_transcript.set(True)
         if not dry and self.review_transcript.get():   # listen, ask, show the transcript, then write
             self.in_rounds(jobs)
         self.run_jobs(jobs)
@@ -1842,8 +2009,9 @@ class App(ttk.Frame):
         REVIEW.mkdir(exist_ok=True)
         prune_reviews()
         for j in jobs:
-            path = str(review_file(j["movie"], j["out"]))
-            j.update(review=path, round=1, write_cmd=j["cmd"] + ["--from-review", path], cmd=j["cmd"] + ["--review-file", path])
+            path = self.fc["review"] if self.fc else str(review_file(j["movie"], j["out"]))
+            j.update(review=path, round=1, write_cmd=j["cmd"] + ["--from-review", path] + (["--keep-review"] if self.fc else []),
+                     cmd=j["cmd"] + ["--review-file", path])
         self.later, self.later_transcript = jobs[:], self.review_transcript.get()
 
     # ------------------------------------------------------------ running
@@ -2123,7 +2291,7 @@ class App(ttk.Frame):
         """After the questions: each movie's transcript, to check and change before it is written."""
         self.reviewing = None
         self.transcripts = [j for j in self.later if j.get("listened") and self.later_transcript
-                            and not (read_review(j["review"]) or {}).get("transcript_done")]
+                            and (self.fc or not (read_review(j["review"]) or {}).get("transcript_done"))]
         if self.transcripts:
             self.write(f"\n===== {len(self.transcripts)} transcript(s) to review: waiting for you =====\n")
             for j in self.transcripts:
@@ -2155,6 +2323,8 @@ class App(ttk.Frame):
         """The last round: every clean copy, written with the answers."""
         self.reviewing = None
         jobs = [dict(j, cmd=j["write_cmd"], round=3) for j in self.later if j.get("listened")]
+        if self.fc:                    # FamilyCut writes the sound itself, when it makes its copy
+            return self.familycut_done([j for j in self.later if j.get("listened")])
         self.later = None
         if not jobs:
             return self.batch_done()
@@ -2225,6 +2395,8 @@ class App(ttk.Frame):
             for waiting in self.jobs:
                 self.show_row(waiting["iid"], "Not run")
         if listening and not self.cancelled and self.later and (batch or outcome == "done"):   # on to the questions
+            if self.fc and job.get("listened"):
+                self.seed_familycut(job)
             self.jobs, self.job = [], None
             return self.start_review()
         if batch:
@@ -2258,6 +2430,8 @@ class App(ttk.Frame):
         self.tabs.tab(other, state="disabled" if running else "normal")
         self.start_btn.configure(state="disabled" if running else "normal")
         self.cancel_btn.configure(state="normal" if running else "disabled")
+        if self.fc:
+            self.familycut_lock()
 
     def cancel(self):
         if self.reviewing or self.transcript_win:
@@ -2310,12 +2484,15 @@ def main():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ProfMute")
     except Exception:
         pass
+    familycut = None   # profmute_gui.py --familycut <request.json>: opened by FamilyCut (App.enter_familycut)
+    if len(sys.argv) == 3 and sys.argv[1] == "--familycut":
+        familycut = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
     root = tk.Tk()
     root.title(f"ProfMute {profmute.__version__}")
     root.minsize(860, 900)
     if ICON.is_file():
         root.iconbitmap(default=str(ICON))
-    app = App(root)
+    app = App(root, familycut)
     app.pack(fill="both", expand=True)
     app.restore_layout()
     root.mainloop()

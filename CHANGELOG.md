@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Plex sees new clean copies at once.** In **Plex libraries...** you can now give your Plex
+  server's address and token (with a **Test** button). After each clean copy, ProfMute asks Plex to
+  scan just that copy's folder, so it shows up within seconds instead of at the next library scan
+  (Plex often misses new files on a network drive). Only your own server is contacted, and the
+  token is never shown in the log. If Plex can't be reached, the copy is still made.
+- **Works with FamilyCut.** FamilyCut (the scene cutter) can open ProfMute's window for one movie
+  (`profmute_gui.py --familycut <request>`): the One movie tab with the movie filled in and every
+  setting as usual. Press Start and ProfMute listens, asks about the words it is not sure of and shows
+  the transcript, with FamilyCut's own word swaps already in it; then, instead of writing a clean
+  copy, it hands its analysis back to FamilyCut, which writes the sound when it makes its copy.
+- `--keep-review`: with `--from-review`, keep the saved analysis after writing.
+- `--sound-only`: write only the cleaned audio track, lossless (FLAC), instead of a clean copy.
+
 ## 1.7.0 - 2026-12-08
 
 ### Added

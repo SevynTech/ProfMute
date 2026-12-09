@@ -490,8 +490,11 @@ def work_folder(parent):
     raise OSError(f"could not make a temporary folder in {parent}")
 
 
-def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_front=(), voice=None, speaking=None):
+def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_front=(), voice=None, speaking=None,
+                      sound_only=False):
     """Write the clean copy: every stream of the movie copied as it is, except the cleaned audio track.
+    sound_only: only the cleaned track instead, lossless (FLAC), sample 0 = the track's first sample (--sound-only:
+    FamilyCut cuts its scenes from it and encodes the sound once, itself).
 
     The track is decoded once to a temporary file on the output drive. Only the muted stretches are
     changed, in place; everything else stays sample for sample as decoded.
@@ -572,6 +575,10 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
         data.flush()
         del data
 
+        if sound_only:
+            cmd = [FFMPEG, "-y", "-f", fmt, "-ar", str(rate)] + (["-ch_layout", layout] if names else ["-ac", str(channels)])
+            run(cmd + ["-i", raw, "-map", "0:a:0", "-c:a", "flac", str(out)])
+            return how
         # every stream of the movie in its own order, the cleaned track taken from the edited file instead
         position = next(i for i, s in enumerate(streams) if s is track)
         cmd = [FFMPEG, "-y", "-i", str(src), "-f", fmt, "-ar", str(rate)]
@@ -883,6 +890,30 @@ def load_libraries():
     except Exception:
         return {}
     return {k: str(saved[k]).strip() for k in LIBRARIES if isinstance(saved.get(k), str) and saved[k].strip()}
+
+
+def load_plex():
+    """The Plex server set in the window ("Plex libraries..."): {"url", "token"}, or {} when not set."""
+    try:
+        plex = json.loads((HERE / "profmute_gui.json").read_text()).get("plex") or {}
+    except Exception:
+        return {}
+    ok = isinstance(plex, dict) and all(isinstance(plex.get(k), str) and plex[k].strip() for k in ("url", "token"))
+    return {"url": plex["url"].strip(), "token": plex["token"].strip()} if ok else {}
+
+
+def tell_plex(out):
+    """A clean copy was written: ask the Plex server, when one is set, to scan its folder so it shows up at once.
+    Never fails the job: the copy is made either way."""
+    plex = load_plex()
+    if not plex:
+        return
+    import plexscan
+    try:
+        said = plexscan.scan(plex["url"], plex["token"], Path(out).parent, "ProfMute")
+        print(said or "Plex: the clean copy is not in one of the server's libraries, so Plex was not asked to scan.")
+    except plexscan.PlexError as e:
+        print(f"Plex could not be told about the clean copy: {e}")
 
 
 def _key(p):
@@ -1771,6 +1802,24 @@ def apply_picks(hits, picks, speak=False):
     return sorted(out), lines
 
 
+def find_phrase(words, text, start, end, near=None):
+    """Where Whisper heard `text` (compared by letters only, like the word list) between start and end (seconds,
+    with 1.5 s to spare either side): the run nearest `near` (default: the middle). words = [[start, end, text,
+    ...], ...]. -> (first index, last index) or None. FamilyCut uses it to put its word swaps on the words heard."""
+    want = [t for t in (norm(w)[1] for w in text.split()) if t]
+    if not want:
+        return None
+    near = (start + end) / 2 if near is None else near
+    first = bisect.bisect_left([w[0] for w in words], start - 1.5)
+    best = None
+    for i in range(first, len(words) - len(want) + 1):
+        if words[i][0] > end + 1.5:
+            break
+        if [norm(words[i + k][2])[1] for k in range(len(want))] == want and                 (best is None or abs(words[i][0] - near) < abs(words[best][0] - near)):
+            best = i
+    return None if best is None else (best, best + len(want) - 1)
+
+
 def drop_review(path):
     """After the clean copy is written, its saved analysis and clips are no longer needed."""
     shutil.rmtree(review_clips(path), ignore_errors=True)
@@ -1942,6 +1991,10 @@ def main():
                                           "file, to be answered later, and write nothing else")
     ap.add_argument("--from-review", help="write the clean copy from an analysis saved with --review-file, with the "
                                           "answers added to it since; unanswered questions are decided as without asking")
+    ap.add_argument("--sound-only", action="store_true", help="write only the cleaned audio track, lossless (FLAC), "
+                                                              "instead of a clean copy of the movie (for FamilyCut)")
+    ap.add_argument("--keep-review", action="store_true", help="with --from-review: keep the saved analysis after "
+                                                               "writing (FamilyCut writes again from the same one)")
     ap.add_argument("--list-models", action="store_true", help="print the models of models.txt as JSON and exit")
     ap.add_argument("--version", action="version", version=f"ProfMute {__version__}")
     a = ap.parse_args()
@@ -2067,11 +2120,12 @@ def main():
     for line in unresolved_lines:
         print(f"    UNRESOLVED {line}")
     if a.dry or not merged:
-        if a.from_review and not a.dry:
+        if a.from_review and not a.dry and not a.keep_review:
             drop_review(a.from_review)
         return
 
-    print("4/4 Writing clean copy (video copied, only the audio is re-encoded)...")
+    print("4/4 Writing the clean sound (lossless, for FamilyCut)..." if a.sound_only else
+          "4/4 Writing clean copy (video copied, only the audio is re-encoded)...")
     voice, trouble, speaking = None, None, None
     if a.speak:
         import torch
@@ -2106,7 +2160,7 @@ def main():
                       f"the words were silenced instead."
             print("    " + trouble)
     how = write_clean_audio(src, out, a.audio_index, [m[:2] for m in merged], not a.no_fade, not a.all_channels,
-                            also_front, voice, speaking)
+                            also_front, voice, speaking, a.sound_only)
     print("    " + how)
     spoken_lines = []
     if speaking:
@@ -2142,7 +2196,9 @@ def main():
         out_srt.parent.mkdir(parents=True, exist_ok=True)
         out_srt.write_text(srt_text, encoding="utf-8")
         print("Clean subtitles:", out_srt)
-    if a.from_review:
+    if not a.sound_only:          # the sound alone is FamilyCut's work file, not a copy for Plex
+        tell_plex(out)
+    if a.from_review and not a.keep_review:
         drop_review(a.from_review)
 
 

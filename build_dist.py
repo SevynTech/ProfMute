@@ -17,7 +17,7 @@ DIST = HERE / "dist"
 APP = DIST / "ProfMute"
 CSC = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
 
-COPY = ["profmute.py", "profmute_gui.py", "profmute.ico", "pyproject.toml", "uv.lock",
+COPY = ["profmute.py", "profmute_gui.py", "plexscan.py", "profmute.ico", "pyproject.toml", "uv.lock",
         "README.md", "CHANGELOG.md", "LICENSE", "THIRD-PARTY-NOTICES.md",
         "voice_separation/__init__.py", "voice_separation/attend.py", "voice_separation/bs_roformer.py",
         "voice_separation/mel_band_roformer.py", "voice_separation/LICENSE",

@@ -150,6 +150,13 @@ TV Shows\1883\Season 1\1883 S01E01 1883.mkv
   episode then goes in a `Show {edition-ProfMute}` folder next to the show's own folder.
 - Clean libraries are never searched for movies to clean, and neither is anything in a folder tagged
   `{edition-ProfMute}`, so you can add your whole Plex folder to a batch.
+- **Plex server (optional):** Plex often doesn't notice new files on a network drive until its next
+  full scan. Fill in your server's address (like `192.168.1.20`; Plex's usual port 32400 is added,
+  or give your own after a colon: `192.168.1.20:32401`) and a token, press **Test**, and after each clean copy ProfMute asks Plex to scan just that copy's folder, so it shows
+  up within seconds. To find your token: in Plex Web pick any movie, choose **...** > **Get Info** >
+  **View XML**, and copy the text after `X-Plex-Token=` at the end of the page's address. ProfMute
+  matches its folders to the server's by name, so it doesn't matter where the drive is mounted on
+  either side. Only your own server is contacted, and the token is never written to the log.
 
 Jellyfin and Emby users: point the output folder at a library folder and the clean copies show up
 after its next scan.
