@@ -18,7 +18,9 @@ except ImportError:  # not on Windows: no sounds
     winsound = None
 
 import profmute  # for its defaults and file lookups; the work itself runs in a separate process
-import plexscan  # the Plex server: asked to scan each new clean copy's folder
+import plexscan  # the Plex server: asked to scan each new ProfMute Edition's folder
+import editions  # both programs' editions (shared with FamilyCut)
+import libraryview  # the list of movies and shows (shared with FamilyCut)
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "profmute.py"
@@ -30,9 +32,6 @@ VOICE_MODELS = HERE / "voice-models.txt"
 REVIEW = HERE / "review"   # a batch's saved analyses and their questions, between listening and writing
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-VIDEO_EXT = (".mkv", ".mp4", ".m4v", ".avi", ".mov", ".ts", ".webm")
-VIDEO_GLOB = " ".join("*" + e for e in VIDEO_EXT)
-VIDEOS = [("Video files", VIDEO_GLOB), ("All files", "*.*")]
 SUBS = [("Subtitle files", "*.srt"), ("All files", "*.*")]
 DARK = dict(bg="#1e1e1e", field="#2b2b2b", fg="#e6e6e6", muted="#9a9a9a", border="#3c3c3c",
             button="#333333", hover="#404040", accent="#3b82f6", disabled="#6b6b6b")
@@ -44,77 +43,67 @@ ASK_TIP = ("A conflict is a word Whisper heard that the subtitles do not have.\n
            "On: you decide each one, hearing it first.\n"
            "Off: you are never asked. Three listens decide, and the word is muted only if "
            "two of them hear it in the same place.")
-TRANSCRIPT_TIP = ("On: before a clean copy is written, you get the movie's whole transcript to check, as the clean copy "
-                  "will have it: every muted word shows as f*****, so a swear you can still read was missed.\n\n"
+TRANSCRIPT_TIP = ("On: before a ProfMute Edition is written, you get the movie's whole transcript to check, as the "
+                  "edition will have it: every muted word shows as f*****, so a swear you can still read was missed.\n\n"
                   "Click a word to mute it (or drag across several and press Mute selected), click a muted word to "
                   "keep it in this movie, search for any word, and click a time to hear that line. With \"Speak a "
                   "clean word\", right-click a word to choose what is said in its place.\n\n"
-                  "In a batch the transcripts come after the questions, before the clean copies are written, so the "
-                  "batch can still run while you are away.")
-LATER_TIP = ("On: a batch runs in three rounds, so it can run while you are away:\n"
+                  "With several movies the transcripts come after the questions, before the editions are written, so "
+                  "the run can still go on while you are away.")
+LATER_TIP = ("For several movies. On: they run in three rounds, so it can run while you are away:\n"
              "1. Every movie is listened to and checked, without asking anything.\n"
              "2. All the questions about all the movies (conflicts and unresolved words, if you chose to be asked) "
              "come together, one after another, each with its movie's name and Play buttons.\n"
-             "3. Every clean copy is written with your answers, without asking anything.\n\n"
-             "Your answers are saved as you give them: if you stop halfway, start the same batch again and only the "
+             "3. Every ProfMute Edition is written with your answers, without asking anything.\n\n"
+             "Your answers are saved as you give them: if you stop halfway, start the same movies again and only the "
              "questions you have not answered come back (the movies are not listened to again).\n\n"
-             "Off: each movie is listened to, asked about and written before the next one starts, so the batch "
+             "Off: each movie is listened to, asked about and written before the next one starts, so the run "
              "waits for you at each movie with questions.")
 UNRESOLVED_TIP = ("An unresolved word is one the subtitles have but Whisper never heard, even after "
                   "listening to that line again. ProfMute knows which subtitle line it is in, but not exactly when it is said.\n\n"
                   "On: ProfMute plays a sound and shows you each one. You can play the line, then mute the whole "
-                  "line, mute only its best guess at the spot, or leave it. In a batch, this pauses the batch.\n"
+                  "line, mute only its best guess at the spot, or leave it. With several movies, this pauses the run.\n"
                   "Off: nothing is muted. The lines are listed in the log under UNRESOLVED for you to check by ear.")
-OWN_FOLDER_TIP = ("On: the clean copies keep the folders they were in, below the folder you added, so a library "
-                  "stays a library:\n\n"
+OWN_FOLDER_TIP = ("On: the ProfMute Editions keep the folders they were in, below the Plex library or the folder you "
+                  "added, so a library stays a library:\n\n"
                   "     TV\\Show\\Season 1\\Show S01E01.mkv\n"
                   "     -> Output folder\\Show {edition-ProfMute}\\Season 1\\Show S01E01.mkv\n\n"
                   "(A show's folder carries the edition tag: Plex keeps editions per show, not per episode.)\n"
                   "A movie with no folder of its own (added with Add files, or lying loose in the added folder) "
                   "gets one named after it:\n\n"
                   "     Output folder\\Iron Man\\Iron Man {edition-ProfMute}.mkv\n\n"
-                  "The clean subtitles go next to each clean copy.\n"
-                  "Off: every clean copy goes straight into the output folder.\n\n"
-                  "Only used with an output folder. Without one, clean copies go to your clean libraries "
+                  "The clean subtitles go next to each ProfMute Edition.\n"
+                  "Off: every ProfMute Edition goes straight into the output folder.\n\n"
+                  "Only used with an output folder. Without one, ProfMute Editions go to your editions libraries "
                   "(Plex libraries...).")
 LOG_BESIDE_TIP = ("The log lists every spot that was muted, with its time, plus the conflicts and unresolved words.\n\n"
-                  "On: each movie's log is saved in the same folder as its clean copy.\n"
+                  "On: each movie's log is saved in the same folder as its ProfMute Edition.\n"
                   "Off: all logs go into the Log folder below, which starts as a \"log\" folder next to ProfMute.")
+SHOW_ONLY = {                   # the "Show" box: which movies the list shows, by a row's values
+    "All movies": None,
+    "No ProfMute Edition": lambda v: v.get("ed_own") == "",
+    "Has a ProfMute Edition": lambda v: v.get("ed_own") not in ("", "...", None),
+    "Has a FamilyCut Edition": lambda v: v.get("ed_other") not in ("", "...", None),
+}
 TIPS = {
-    "movie": "The movie to clean. It is only read, never changed.",
-    "srt": "Subtitles for this movie (a .srt file). They double-check what Whisper hears, and the clean subtitle "
-           "file is made from them.\n\nUse an accurate one, ideally from the disc or the official release. "
-           "Machine-made subtitles often leave out swears, and every swear Whisper hears that they leave out "
-           "becomes a conflict to decide.\n\nLeave empty and ProfMute uses a .srt next to the movie with the same name, "
-           "or else the English subtitles inside the movie file.",
-    "out": "Where the clean copy is saved: the movie with the words on your list muted.\n\n"
-           "Fills itself in as \"<movie name> {edition-ProfMute}.mkv\", so Plex lists it as an edition of the movie "
-           "with its own watch progress: in your clean movie library if you set one (Plex libraries...), else next "
-           "to the movie. An episode goes in \"<show> {edition-ProfMute}\\Season N\\\" under its own name, in your clean "
-           "TV library or else next to the show's folder. It is always an .mkv file.",
-    "out_srt": "Where the clean subtitles are saved: the same subtitles with the words on your list deleted.\n\n"
-               "Fills itself in next to the clean copy, under the name media players pair with it. "
-               "Only written when the movie has subtitles.",
-    "list": "The movies to clean. Only the ticked ones are done, one after another from the top.\n\n"
-            "Click a box to tick or untick it, or select rows and press Space. A folder's box ticks or unticks "
-            "everything inside it, so one click takes a whole show or season.\n\n"
-            "\"Subtitles\" shows which subtitles each movie will use, \"Status\" how it went.",
-    "add_files": "Add movies to the list, ticked. You can pick .srt files here too: each one is given to the movie "
-                 "in the list that has the same name.",
-    "add_folder": "Add a folder, such as your Movies or TV folder, with every movie in it and in the folders inside "
-                  "it, shown as a tree. Nothing is ticked yet: tick the movies, shows or seasons to clean.\n\n"
-                  "Subtitle files next to the movies are found by themselves. Clean copies made earlier are left out.",
-    "pop_out": "Open the list in a window of its own, which you can make as big as you like or move to another "
-               "screen. Close that window, or press Put list back, to return the list here.",
-    "dock": "Return the list to this tab.",
-    "tick_all": "Tick every movie in the list.",
-    "untick_all": "Untick every movie in the list.",
-    "set_subtitle": "Choose a subtitle file by hand for the movies selected in the list.",
-    "remove": "Take the selected movies or folders off the list. Nothing is deleted from your disk.",
-    "clear": "Empty the list. Nothing is deleted from your disk.",
-    "batch_out": "Where the clean copies of the batch are saved. Leave empty to send each one to your clean movie "
-                 "or TV library (Plex libraries...), or, without those, next to its own movie.",
-    "log_dir": "The folder for logs when they are not put next to the clean copies (untick the box above).\n\n"
+    "list": "Your Plex movies and TV shows (Settings... > Plex libraries...), and anything added with Add files... "
+            "or Add folder.... Pick the movies to clean (Ctrl or Shift for several, Ctrl+A for all); a show, a "
+            "season or a folder counts as everything in it.\n\n"
+            "\"Status\" shows how each movie's run went, \"Subtitles\" which subtitles it will use, and the last two "
+            "columns the day its ProfMute Edition and its FamilyCut Edition were made.\n\n"
+            "Added files and folders stay at the top of the list; select one and press Delete to take it off "
+            "(nothing is deleted from your disk).",
+    "settings": "The word list, the models and how words are muted, the Plex libraries, where the ProfMute Editions "
+                "and logs go, and dark mode.",
+    "set_subtitle": "Choose a subtitle file by hand for the picked movies.\n\n"
+                    "Subtitles double-check what Whisper hears, and the clean subtitle file is made from them. Use an "
+                    "accurate one, ideally from the disc or the official release: machine-made subtitles often leave "
+                    "out swears, and every swear Whisper hears that they leave out becomes a conflict to decide.",
+    "clear_subtitle": "Forget the subtitle file chosen by hand: ProfMute uses a .srt next to the movie with the same "
+                      "name, or else the English subtitles inside the movie file.",
+    "batch_out": "Where the ProfMute Editions are saved. Leave empty to send each one to your movie or TV editions "
+                 "library (Plex libraries...), or, without those, next to its own movie.",
+    "log_dir": "The folder for logs when they are not put next to the ProfMute Editions (untick the box above).\n\n"
                "Starts as a \"log\" folder next to ProfMute.",
     "words": "The list of words and phrases to mute. It is a plain text file you can change.\n\n"
              "Browse picks a different list; Edit opens this one.",
@@ -132,12 +121,16 @@ TIPS = {
                   "word; lower it if the end of the word before gets cut off.",
     "pad_after": "Seconds of extra silence after each muted word.\n\nRaise it if you can hear the end of a "
                  "word; lower it if the start of the next word gets cut off.",
-    "start": "Clean the movie on the One movie tab, or every ticked movie in the Batch list, whichever tab is showing.",
-    "cancel": "Stop the run. A clean copy that was only half written is deleted. Your original movie is never touched.",
-    "dark": "Switch the window between dark and light colours.",
-    "libraries": "Where your Plex movies and TV shows are, and where their clean copies should go. Once set, every "
-                 "clean copy goes to the right clean library by itself: a movie into its own folder there, an "
-                 "episode into its show's folder and season folder. Remembered when ProfMute is closed.",
+    "start": "Make a ProfMute Edition of every picked movie, one after another: the movie with the words on your "
+             "list muted, as \"<movie> {edition-ProfMute}.mkv\", so Plex lists it as an edition of the movie with its "
+             "own watch progress. The original is only read, never changed.",
+    "cancel": "Stop the run. A ProfMute Edition that was only half written is deleted. Your original movie is never "
+              "touched.",
+    "dark": "Switch the windows between dark and light colours.",
+    "libraries": "Where your Plex movies and TV shows are, and where their editions should go. Once set, the list "
+                 "shows your libraries, and every ProfMute Edition goes to the right editions library by itself: a "
+                 "movie into its own folder there, an episode into its show's folder and season folder. FamilyCut "
+                 "uses the same libraries. Remembered when ProfMute is closed.",
 }
 FADE_TIP = ("On: the sound fades out over a few hundredths of a second just before each muted word and fades "
             "back in just after it, so the mute starts and ends smoothly instead of with a click. The word itself "
@@ -171,17 +164,17 @@ SEPARATE_TIP = ("On: instead of silencing a word, an AI voice model takes only t
                 "card it adds about half a minute to a movie; on the processor alone it takes much longer.")
 PREVIEW_TIP = ("A trial run. ProfMute does all the listening and writes the log, so you can see what it would "
                "mute, but it writes no video and no subtitle file, and it never stops to ask you anything.")
-SKIP_TIP = ("On: a movie whose clean copy already exists is left alone, so a batch that was interrupted can "
-            "simply be started again.\nOff: every movie is done again and its clean copy replaced.")
+SKIP_TIP = ("On: a movie that already has a ProfMute Edition is left alone, so a run that was interrupted can "
+            "simply be started again.\nOff: every movie is done again and its ProfMute Edition replaced.")
 BUTTON_TIPS = {
     "play": "Hear the few seconds around the word, as they are in the original movie.",
-    "mute": "Silence this word in the clean copy, at the place Whisper heard it.",
-    "leave": "Change nothing here. The word stays audible in the clean copy.",
+    "mute": "Silence this word in the ProfMute Edition, at the place Whisper heard it.",
+    "leave": "Change nothing here. The word stays audible in the ProfMute Edition.",
     "auto": "Stop asking for this movie. Three listens decide this conflict and the remaining ones: "
             "a word is muted only if two of them hear it in the same place.",
     "play_line": "Hear the whole subtitle line, as it is in the original movie.",
     "play_spot": "Hear only the stretch that 'Mute the estimated spot' would silence, to judge whether the guess is right.",
-    "line": "Silence the whole subtitle line in the clean copy. Certain to cover the word, "
+    "line": "Silence the whole subtitle line in the ProfMute Edition. Certain to cover the word, "
             "but the other words of the line go silent too.",
     "spot": "Silence only ProfMute's best guess at where the word is, worked out from the words around it "
             "that Whisper did hear. Cuts much less, but can miss the word. Use 'Play the spot' first.",
@@ -216,7 +209,7 @@ def plex_rows(box, row, plex, product):
                                                                            sticky="w", pady=(18, 4))
     ttk.Label(box, wraplength=640, justify="left", text=(
         f"Plex often does not notice new files on a network drive by itself. Give {product} your Plex server's address "
-        f"and token, and after each clean copy it asks Plex to scan just that copy's folder, so it shows up within "
+        f"and token, and after each new edition it asks Plex to scan just that edition's folder, so it shows up within "
         f"seconds. Only your own server is contacted.")).grid(row=row + 1, column=0, columnspan=3, sticky="w")
     url, token, status = tk.StringVar(value=plex.get("url", "")), tk.StringVar(value=plex.get("token", "")), tk.StringVar()
     ttk.Label(box, text="Address").grid(row=row + 2, column=0, sticky="w", pady=(8, 4))
@@ -298,7 +291,7 @@ def voice_label(row, recommended):
 
 
 def review_file(movie, out):
-    """Where a batch keeps one movie's analysis until its clean copy is written: one file per movie and clean copy."""
+    """Where a batch keeps one movie's analysis until its ProfMute Edition is written: one file per movie and ProfMute Edition."""
     key = hashlib.sha1(f"{os.path.normcase(str(movie))}|{os.path.normcase(str(out))}".encode()).hexdigest()[:16]
     return REVIEW / f"{key}.json"
 
@@ -333,42 +326,6 @@ def open_questions(data):
     return out
 
 
-LIBRARIES = {}   # the Plex library folders (profmute.load_libraries), kept up to date by the window
-
-
-def is_our_output(path):
-    """A file ProfMute wrote itself (see profmute.is_clean_copy: by its name, a tagged show folder, or being in a
-    clean library): never batch input."""
-    return profmute.is_clean_copy(path, LIBRARIES)
-
-
-def scan_folder(folder):
-    """Every movie in a folder and its subfolders, skipping clean copies made earlier."""
-    found = []
-    for base, _, names in os.walk(folder):
-        for name in sorted(names):
-            p = Path(base) / name
-            if p.suffix.lower() in VIDEO_EXT and not is_our_output(p):
-                found.append(p)
-    return found
-
-
-def scan_library(folder):
-    """scan_folder, plus each movie's subtitle file next to it (the one profmute.sidecar_srt would pick, or None),
-    found from the folder listing that is read anyway: one listing per folder, which counts on a network share."""
-    found = []
-    for base, dirs, names in os.walk(folder):
-        dirs.sort(key=str.lower)
-        lower = {n.lower(): n for n in names}
-        for name in sorted(names, key=str.lower):
-            p = Path(base) / name
-            if p.suffix.lower() in VIDEO_EXT and not is_our_output(p):
-                side = next((lower[s] for s in (p.stem.lower() + x for x in (".en.srt", ".eng.srt", ".srt"))
-                             if s in lower), None)
-                found.append((p, Path(base) / side if side else None))
-    return found
-
-
 def fits_screen(widget, geometry):
     """A remembered window size and place ("WxH+X+Y") is still on the screens there are now (one may be unplugged)."""
     m = re.fullmatch(r"(\d+)x(\d+)([+-]+\d+)([+-]+\d+)", geometry or "")
@@ -383,36 +340,6 @@ def fits_screen(widget, geometry):
         left, top, width, height = 0, 0, widget.winfo_screenwidth(), widget.winfo_screenheight()
     return (w <= width and h <= height and left - 20 <= x and x + 100 <= left + width
             and top - 20 <= y and y + 50 <= top + height)
-
-
-def box_images(size, border, fill, mark):
-    """The three checkbox pictures for the batch tree: unticked, ticked, partly ticked (a folder)."""
-    images = {}
-    for state in ("off", "on", "part"):
-        img = tk.PhotoImage(width=size + max(2, size // 4), height=size)   # a little room before the text
-        img.put(fill, to=(1, 1, size - 1, size - 1))
-        for box in ((0, 0, size, 1), (0, size - 1, size, size), (0, 0, 1, size), (size - 1, 0, size, size)):
-            img.put(border, to=box)
-        if state == "part":
-            inset = round(size * 0.27)
-            img.put(mark, to=(inset, inset, size - inset, size - inset))
-        elif state == "on":
-            thick = max(2, round(size / 7))
-            points = ((0.2, 0.5), (0.42, 0.72), (0.8, 0.28))
-            for (x0, y0), (x1, y1) in zip(points, points[1:]):
-                steps = size * 2
-                for i in range(steps + 1):
-                    x = round((x0 + (x1 - x0) * i / steps) * size)
-                    y = round((y0 + (y1 - y0) * i / steps) * size)
-                    img.put(mark, to=(x - thick // 2, y - thick // 2, x - thick // 2 + thick, y - thick // 2 + thick))
-        images[state] = img
-    return images
-
-
-def srt_belongs_to(srt, movie):
-    """Movie.srt, Movie.en.srt, Movie.eng.sdh.srt ... all belong to Movie.mkv, whatever folder they are in."""
-    name, stem = srt.name.lower(), movie.stem.lower()
-    return name == stem + ".srt" or name.startswith(stem + ".")
 
 
 class Tooltip:
@@ -478,7 +405,7 @@ def transcript_lines(words):
 
 
 class Transcript:
-    """The last check before a clean copy is written: the movie's dialogue as Whisper heard it, as the clean copy
+    """The last check before a ProfMute Edition is written: the movie's dialogue as Whisper heard it, as the ProfMute Edition
     will have it. A muted word shows masked ("f******"), so a swear that can be read plainly is one that was missed.
     Click a word to mute it, or a muted one to keep it; drag across several words and press "Mute selected" for a
     phrase; search; click a time to hear that line from the movie. With "Speak a clean word", right-click a word
@@ -533,7 +460,7 @@ class Transcript:
         box.pack(fill="both", expand=True)
         ttk.Label(box, text=job["title"], style="Big.TLabel").pack(anchor="w")
         ttk.Label(box, style="Hint.TLabel", wraplength=1000, justify="left", text=(
-            "The dialogue as the clean copy will have it: muted words show as f*****, so a swear you can read "
+            "The dialogue as the ProfMute Edition will have it: muted words show as f*****, so a swear you can read "
             "plainly here was missed. Click a word to mute it, or click a muted word to keep it in this movie. "
             "For several words, drag across them and press Mute selected. Click a time to hear that line." +
             (" Purple words will be said in place of the words heard: right-click one to choose another word, or "
@@ -759,7 +686,7 @@ class Transcript:
             return
         if not self.speaking:
             return messagebox.showinfo("ProfMute", "To say another word here, tick \"Speak a clean word in the "
-                                       "actor's voice\" before the clean copy is written.\n\nTo mute the word, "
+                                       "actor's voice\" before the ProfMute Edition is written.\n\nTo mute the word, "
                                        "left-click it.", parent=self.win)
         if chosen != list(range(chosen[0], chosen[-1] + 1)):
             return messagebox.showinfo("ProfMute", "Drag across words that follow each other.", parent=self.win)
@@ -956,18 +883,13 @@ class App(ttk.Frame):
         self.pending_cr = False  # a "\r" arrived: the next text overwrites the current line
         self.linebuf = ""        # script output not yet known to be text or a question
         self.cancelled = False
-        self.jobs = []           # movies still to run; each {"cmd", "out", "title", "iid" (batch rows only)}
+        self.jobs = []           # movies still to run; each {"cmd", "out", "title", "movie", "batch" (from the list)}
         self.job = None          # the one running now
         self.job_n = self.job_total = 0
         self.results = Counter()
         self.found = None        # "Found N spots" as reported by the current run
         self.writing = None      # the current output file, once the run has started writing it
-        self.batch = {}          # batch list, movie rows: tree row id -> {"movie": Path, "srt": chosen subtitle
-                                 # file or "", "on": ticked, "root": the added folder it came from (or None),
-                                 # "side": the subtitle file found next to it when the folder was scanned}
-        self.folders = {}        # batch list, folder rows: tree row id -> Path
-        self.scanning = 0        # folders still being scanned
-        self.popped = False      # the batch list has a window of its own
+        self.states = {}         # normcase(movie file or its folder) -> its Status in the list (how its run went)
         self.ask_win = None      # the conflict pop-up, while one is open
         self.ask_info = {}       # and the question it shows
         self.later = None        # a three-round batch (listen, ask, write): its jobs, each with its saved analysis
@@ -979,9 +901,9 @@ class App(ttk.Frame):
         self.model_rows = []
 
         settings = load_settings()
-        self.libraries = profmute.load_libraries()        # the Plex libraries: where clean copies go by default
-        LIBRARIES.clear()
-        LIBRARIES.update(self.libraries)
+        self.libraries = profmute.load_libraries()        # the Plex libraries: where ProfMute Editions go by default
+        subs = settings.get("subtitles")
+        self.subs = dict(subs) if isinstance(subs, dict) else {}   # normcase(movie) -> subtitle file chosen by hand
         for path, default in ((WORDS, profmute.DEFAULT_WORDS), (MODELS, profmute.DEFAULT_MODELS),
                               (VOICE_MODELS, profmute.DEFAULT_VOICE_MODELS)):
             if not path.exists():  # put the editable files where people will look for them
@@ -990,12 +912,12 @@ class App(ttk.Frame):
                 except OSError:
                     pass
 
-        self.movie = tk.StringVar()
+        self.movie = tk.StringVar()     # the one movie FamilyCut sent (enter_familycut), and where its work goes
         self.srt = tk.StringVar()
-        self.log_dir = tk.StringVar(value=str(HERE / "log"))
-        self.words = tk.StringVar(value=settings.get("words") if os.path.isfile(settings.get("words") or "") else str(WORDS))
         self.out = tk.StringVar()
         self.out_srt = tk.StringVar()
+        self.log_dir = tk.StringVar(value=str(HERE / "log"))
+        self.words = tk.StringVar(value=settings.get("words") if os.path.isfile(settings.get("words") or "") else str(WORDS))
         self.batch_out = tk.StringVar()
         self.skip_done = tk.BooleanVar(value=True)
         self.batch_ask = tk.BooleanVar(value=bool(settings.get("batch_ask", False)))
@@ -1016,210 +938,95 @@ class App(ttk.Frame):
         self.pad_after = tk.StringVar(value=f"{profmute.PAD_AFTER:.2f}")
         self.status = tk.StringVar(value="Ready.")
         self.inputs = []
+        self.out_widgets = []
+        self.fixed_for_familycut = []   # options FamilyCut decides (see familycut_lock)
+        remember = lambda key, var: (lambda: save_settings(**{key: var.get()}))
 
-        # the tabs and settings above, the messages below, and a divider between them that can be dragged
+        # the list of movies and shows (libraryview: the same as FamilyCut's) with what to do on its right, the
+        # messages below, and a divider between them that can be dragged
+        top = self.top = ttk.Frame(self, padding=(0, 0, 0, 6))
+        top.pack(fill="x")
         self.split = ttk.PanedWindow(self, orient="vertical")
         self.split.pack(fill="both", expand=True)
         self.split.bind("<B1-Motion>", self.keep_divider, add="+")
         self.split.bind("<ButtonRelease-1>", self.keep_divider, add="+")
         body = self.body = ttk.Frame(self.split)
-        self.tabs = ttk.Notebook(body)
-        self.tabs.grid(row=0, column=0, columnspan=3, sticky="nsew", pady=(0, 8))
-        one = ttk.Frame(self.tabs, padding=10)
-        many = ttk.Frame(self.tabs, padding=10)
-        self.tabs.add(one, text="One movie")
-        self.tabs.add(many, text="Batch")
-
-        # --- one movie
-        one.columnconfigure(1, weight=1)
-        self.row(one, 0, "Movie file", self.movie, self.browse_movie, tip=TIPS["movie"])
-        self.row(one, 1, "Subtitle file (optional)", self.srt, self.browse_srt,
-                 "Leave empty to use a .srt next to the movie, or the subtitles inside it.", tip=TIPS["srt"])
-        self.out_widgets = self.row(one, 3, "Output file", self.out, self.browse_out, tip=TIPS["out"])
-        self.out_widgets += self.row(one, 4, "Clean subtitle file", self.out_srt, self.browse_out_srt, tip=TIPS["out_srt"])
-
-        # --- batch
-        many.columnconfigure(1, weight=1)
-        many.rowconfigure(0, weight=1)
-        # the list and its buttons: a classic frame, because only those can become a window of their own
-        self.list_part = tk.Frame(many, highlightthickness=0)
-        self.list_part.grid(row=0, column=0, columnspan=3, sticky="nsew")
-        buttons = ttk.Frame(self.list_part)
-        buttons.pack(side="bottom", fill="x", pady=(6, 0))
-        box = ttk.Frame(self.list_part)
-        box.pack(side="top", fill="both", expand=True)
-        columns = (("#0", "Movie", 300), ("folder", "Folder", 170), ("subs", "Subtitles", 170), ("status", "Status", 150))
-        self.tree = ttk.Treeview(box, columns=[c[0] for c in columns[1:]], show="tree headings", height=9,
-                                 selectmode="extended")
-        for key, title, width in columns:
-            self.tree.heading(key, text=title, anchor="w")
-            self.tree.column(key, width=width, anchor="w", stretch=key in ("#0", "folder"))
-        self.tree.bind("<Button-1>", self.tree_click)
-        self.tree.bind("<space>", lambda e: self.toggle(self.tree.selection()) or "break")
-        tree_scroll = ttk.Scrollbar(box, command=self.tree.yview)
-        tree_scroll.pack(side="right", fill="y")
-        self.tree.pack(side="left", fill="both", expand=True)
-        self.tree.configure(yscrollcommand=tree_scroll.set)
+        right = ttk.Frame(body, padding=(14, 0, 0, 0), width=440)
+        right.pack(side="right", fill="y")
+        right.pack_propagate(False)
+        left = ttk.Frame(body)
+        left.pack(side="left", fill="both", expand=True)
+        self.view = libraryview.LibraryView(
+            top, left, app="ProfMute", libraries=lambda: self.libraries, settings=(load_settings, save_settings),
+            columns=[("status", "Status", 150), ("subs", "Subtitles", 160)], status=self.row_status,
+            filters=SHOW_ONLY, on_select=self.selection_changed, on_change=self.view_note)
+        self.tree = self.view.tree
         Tooltip(self.tree, TIPS["list"])
-        for text, command, tip in (("Add files...", self.add_files, "add_files"), ("Add folder...", self.add_folder, "add_folder"),
-                                   ("Tick all", lambda: self.tick_all(True), "tick_all"),
-                                   ("Untick all", lambda: self.tick_all(False), "untick_all"),
-                                   ("Set subtitle...", self.set_subtitle, "set_subtitle"),
-                                   ("Remove", self.remove_selected, "remove"), ("Clear", self.clear_batch, "clear")):
-            b = ttk.Button(buttons, text=text, command=command)
-            b.pack(side="left", padx=(0, 6))
-            Tooltip(b, TIPS[tip])
-            self.inputs.append(b)
-        self.pop_btn = ttk.Button(buttons, text="Pop out list", command=self.pop_list)
-        self.pop_btn.pack(side="right")
-        Tooltip(self.pop_btn, TIPS["pop_out"])
-        self.list_away = ttk.Frame(many)   # stands in for the list while it has a window of its own
-        ttk.Label(self.list_away, text="The list is open in a window of its own.").pack(side="left")
-        back = ttk.Button(self.list_away, text="Put it back", command=self.dock_list)
-        back.pack(side="left", padx=10)
-        Tooltip(back, TIPS["dock"])
-        self.out_widgets += self.row(many, 2, "Output folder", self.batch_out, self.browse_batch_out,
-                                     "Leave empty to use your clean libraries (Plex libraries...), or else next to "
-                                     "each movie.", tip=TIPS["batch_out"])
-        options = ttk.Frame(many)
-        options.grid(row=4, column=1, columnspan=2, sticky="w", padx=8, pady=(4, 0))
-        own = ttk.Checkbutton(options, text="Keep the folder layout in the output folder", variable=self.own_folder,
-                              command=lambda: save_settings(batch_own_folder=self.own_folder.get()))
-        skip = ttk.Checkbutton(options, text="Skip movies that already have a clean copy", variable=self.skip_done)
-        ask = ttk.Checkbutton(options, text="Ask me about conflicts",
-                              variable=self.batch_ask, command=lambda: save_settings(batch_ask=self.batch_ask.get()))
-        later = ttk.Checkbutton(options, text="Listen to every movie first, then ask me everything at once",
-                                variable=self.batch_later, command=lambda: save_settings(batch_later=self.batch_later.get()))
-        own.grid(row=0, column=0, sticky="w", padx=(0, 28))
-        skip.grid(row=0, column=1, sticky="w")
-        ask.grid(row=1, column=0, sticky="w", padx=(0, 28), pady=(4, 0))
-        later.grid(row=1, column=1, sticky="w", pady=(4, 0))
-        for box, tip in ((own, OWN_FOLDER_TIP), (skip, SKIP_TIP), (ask, ASK_TIP), (later, LATER_TIP)):
-            Tooltip(box, tip)
-        self.inputs += [own, skip, ask, later]
+        self.settings_btn = ttk.Button(self.view.buttons, text="Settings...", command=self.show_settings)
+        self.settings_btn.pack(side="right")
+        Tooltip(self.settings_btn, TIPS["settings"])
 
-        # --- shared by both tabs
-        beside = ttk.Checkbutton(body, text="Put the log next to the clean copy", variable=self.log_beside,
-                                 command=self.log_beside_changed)
-        beside.grid(row=1, column=1, columnspan=2, sticky="w", padx=8, pady=(0, 2))
-        Tooltip(beside, LOG_BESIDE_TIP)
-        self.inputs.append(beside)
-        self.log_widgets = self.row(body, 2, "Log folder", self.log_dir, self.browse_log_dir, tip=TIPS["log_dir"])
+        self.picked = ttk.Label(right, style="Muted.TLabel", wraplength=410, justify="left")
+        self.picked.pack(anchor="w")
+        self.subs_note = ttk.Label(right, wraplength=410, justify="left")
+        self.subs_note.pack(anchor="w", pady=(6, 0))
+        subs_buttons = ttk.Frame(right)
+        subs_buttons.pack(anchor="w", pady=(4, 0))
+        self.subs_btn = ttk.Button(subs_buttons, text="Set subtitle...", command=self.set_subtitle)
+        self.subs_btn.pack(side="left")
+        self.auto_subs_btn = ttk.Button(subs_buttons, text="Find them myself", command=self.clear_subtitle)
+        self.auto_subs_btn.pack(side="left", padx=(6, 0))
+        Tooltip(self.subs_btn, TIPS["set_subtitle"])
+        Tooltip(self.auto_subs_btn, TIPS["clear_subtitle"])
+        self.inputs += [self.subs_btn, self.auto_subs_btn]
 
-        words_label = ttk.Label(body, text="Word list")
-        words_label.grid(row=3, column=0, sticky="w", pady=4)
-        words_entry = ttk.Entry(body, textvariable=self.words)
-        words_entry.grid(row=3, column=1, sticky="ew", padx=8)
-        words_buttons = ttk.Frame(body)
-        words_buttons.grid(row=3, column=2, sticky="ew")
-        words_browse = ttk.Button(words_buttons, text="Browse...", command=self.browse_words)
-        words_browse.pack(side="left")
-        words_edit = ttk.Button(words_buttons, text="Edit", width=6, command=self.edit_words)
-        words_edit.pack(side="left", padx=(6, 0))
-        for w in (words_label, words_entry, words_browse):
-            Tooltip(w, TIPS["words"])
-        Tooltip(words_edit, TIPS["words_edit"])
-        self.inputs += [words_entry, words_browse, words_edit]
+        acts = ttk.Frame(right)
+        acts.pack(anchor="w", pady=(16, 0))
+        self.start_btn = ttk.Button(acts, text="Make the ProfMute Edition", style="Big.TButton", command=self.start)
+        self.start_btn.pack(side="left")
+        self.cancel_btn = ttk.Button(acts, text="Cancel", command=self.cancel, state="disabled")
+        self.cancel_btn.pack(side="left", padx=6)
+        for w, tip in ((self.start_btn, "start"), (self.cancel_btn, "cancel")):
+            Tooltip(w, TIPS[tip])
+        ttk.Label(right, style="Muted.TLabel", wraplength=410, justify="left", text=(
+            "ProfMute listens to each picked movie, checks what it hears against the subtitles, and makes its "
+            "ProfMute Edition with the words on your list muted. The movies run one after another; the original "
+            "is never changed.")).pack(anchor="w", pady=(8, 0))
 
-        model_label = ttk.Label(body, text="Whisper model")
-        model_label.grid(row=4, column=0, sticky="w", pady=4)
-        self.model_box = ttk.Combobox(body, state="readonly")
-        self.model_box.bind("<<ComboboxSelected>>", self.model_changed)
-        self.model_box.grid(row=4, column=1, columnspan=2, sticky="ew", padx=(8, 0))
-        for w in (model_label, self.model_box):
-            Tooltip(w, TIPS["model"])
-        self.inputs.append(self.model_box)
-        cached = settings.get("models") if isinstance(settings.get("models"), dict) else {}
-        self.show_models([{"name": name, "note": note, **cached.get(name, {})} for name, note in profmute.load_models()],
-                         settings.get("model"))
-
-        voice_label = ttk.Label(body, text="Voice model")
-        voice_label.grid(row=5, column=0, sticky="w", pady=4)
-        self.voice_box = ttk.Combobox(body, state="readonly")
-        self.voice_box.bind("<<ComboboxSelected>>", self.voice_changed)
-        self.voice_box.grid(row=5, column=1, columnspan=2, sticky="ew", padx=(8, 0))
-        for w in (voice_label, self.voice_box):
-            Tooltip(w, TIPS["voice_model"])
-        self.inputs.append(self.voice_box)
-        self.voice_rows = []
-        cached = settings.get("voice_models") if isinstance(settings.get("voice_models"), dict) else {}
-        self.show_voice_models([{"name": m[0], **cached.get(m[0], {})} for m in profmute.load_voice_models()],
-                               settings.get("voice_model"))
-        if not self.separate.get():
-            self.voice_box.configure(state="disabled")
-
-        pad_label = ttk.Label(body, text="Padding (seconds)")
-        pad_label.grid(row=6, column=0, sticky="w", pady=4)
-        Tooltip(pad_label, TIPS["padding"])
-        pads = ttk.Frame(body)
-        pads.grid(row=6, column=1, columnspan=2, sticky="w", padx=8)
-        for text, var, tip in (("before the word", self.pad_before, "pad_before"), ("after the word", self.pad_after, "pad_after")):
-            spin = ttk.Spinbox(pads, textvariable=var, from_=0.0, to=2.0, increment=0.05, width=6, format="%.2f")
-            spin.pack(side="left")
-            label = ttk.Label(pads, text=text)
-            label.pack(side="left", padx=(4, 16))
-            for w in (spin, label):
-                Tooltip(w, TIPS[tip])
-            self.inputs.append(spin)
-
-        # the options, in two columns: how the words are found (left), how they are muted (right)
-        boxes = ttk.Frame(body)
-        boxes.grid(row=7, column=1, columnspan=2, sticky="w", padx=8, pady=(6, 0))
-        remember = lambda key, var: (lambda: save_settings(**{key: var.get()}))
-        options = [
-            (0, 0, "Confirm each word with a second listen", self.confirm, remember("confirm", self.confirm), CONFIRM_TIP),
-            (1, 0, "Let me hear and decide unresolved words", self.ask_unresolved,
+        ttk.Label(right, text="This run", style="Head.TLabel").pack(anchor="w", pady=(20, 4))
+        run_options = [
+            ("Skip movies that already have a ProfMute Edition", self.skip_done, None, SKIP_TIP),
+            ("Ask me about conflicts", self.batch_ask, remember("batch_ask", self.batch_ask), ASK_TIP),
+            ("Let me hear and decide unresolved words", self.ask_unresolved,
              remember("ask_unresolved", self.ask_unresolved), UNRESOLVED_TIP),
-            (2, 0, "Let me review the transcript before writing", self.review_transcript,
+            ("Listen to every movie first, then ask me everything at once", self.batch_later,
+             remember("batch_later", self.batch_later), LATER_TIP),
+            ("Let me review the transcript before writing", self.review_transcript,
              remember("review_transcript", self.review_transcript), TRANSCRIPT_TIP),
-            (3, 0, "Preview only: write the log, no video", self.dry, self.dry_changed, PREVIEW_TIP),
-            (0, 1, "Fade in and out at each mute", self.fade, remember("fade", self.fade), FADE_TIP),
-            (1, 1, "Mute only the dialogue channel (surround)", self.dialogue_only,
-             remember("dialogue_only", self.dialogue_only), DIALOGUE_TIP),
-            (2, 1, "Check the front left/right speakers too", self.front_check,
-             remember("front_check", self.front_check), FRONT_TIP),
-            (3, 1, "Remove only the voice with AI (keeps music)", self.separate, self.separate_changed, SEPARATE_TIP),
-            (4, 1, "Speak a clean word in the actor's voice (AI)", self.speak, remember("speak", self.speak), SPEAK_TIP),
+            ("Preview only: write the log, no video", self.dry, self.dry_changed, PREVIEW_TIP),
         ]
-        for r, c, text, var, command, tip in options:
-            box = ttk.Checkbutton(boxes, text=text, variable=var, command=command)
-            box.grid(row=r, column=c, sticky="w", padx=(0, 36), pady=(0 if r == 0 else 4, 0))
-            if var is self.speak:
-                self.speak_box = box
-            if var in (self.review_transcript, self.dry):
-                self.fixed_for_familycut = getattr(self, "fixed_for_familycut", []) + [box]
-                if not self.separate.get():   # speaking needs the voice removal
-                    box.configure(state="disabled")
+        self.batch_only = []            # options that mean nothing for FamilyCut's one movie
+        for text, var, command, tip in run_options:
+            box = ttk.Checkbutton(right, text=text, variable=var, command=command)
+            box.pack(anchor="w", pady=(0, 3))
             Tooltip(box, tip)
             self.inputs.append(box)
+            if var in (self.review_transcript, self.dry):
+                self.fixed_for_familycut.append(box)
+            if var in (self.skip_done, self.batch_ask, self.batch_later):
+                self.batch_only.append(box)
+        ttk.Label(right, textvariable=self.status, wraplength=410, justify="left").pack(anchor="w", pady=(16, 0))
 
-        bar = ttk.Frame(body)
-        bar.grid(row=8, column=0, columnspan=3, sticky="ew", pady=(12, 6))
-        self.start_btn = ttk.Button(bar, text="Start", command=self.start)
-        self.start_btn.pack(side="left")
-        self.cancel_btn = ttk.Button(bar, text="Cancel", command=self.cancel, state="disabled")
-        self.cancel_btn.pack(side="left", padx=8)
-        ttk.Label(bar, textvariable=self.status).pack(side="left", padx=8)
-        self.dark_box = ttk.Checkbutton(bar, text="Dark mode", variable=self.dark, command=self.dark_changed)
-        self.dark_box.pack(side="right")
-        self.libraries_btn = ttk.Button(bar, text="Plex libraries...", command=self.edit_libraries)
-        self.libraries_btn.pack(side="right", padx=12)
-        self.inputs.append(self.libraries_btn)
-        for w, tip in ((self.start_btn, "start"), (self.cancel_btn, "cancel"), (self.dark_box, "dark"),
-                       (self.libraries_btn, "libraries")):
-            Tooltip(w, TIPS[tip])
-
-        pane = ttk.Frame(self.split, padding=(0, 6, 0, 0))
+        pane = ttk.Frame(self.split, padding=(0, 8, 0, 0))
         self.text = tk.Text(pane, height=10, wrap="word", state="disabled", font=("Consolas", 10))
         scroll = ttk.Scrollbar(pane, command=self.text.yview)
         scroll.pack(side="right", fill="y")
         self.text.pack(side="left", fill="both", expand=True)
         self.text.configure(yscrollcommand=scroll.set)
-
-        body.columnconfigure(1, weight=1)
-        body.rowconfigure(0, weight=1)          # a taller window makes the batch list taller
         self.split.add(body, weight=3)
         self.split.add(pane, weight=1)
+
+        self.build_settings(settings, remember)
         self.show_log_box()
         self.movie.trace_add("write", self.movie_changed)
         self.out.trace_add("write", self.out_changed)
@@ -1234,16 +1041,259 @@ class App(ttk.Frame):
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.poll)
         threading.Thread(target=self.fetch_models, daemon=True).start()
+        self.view.load()
         if self.fc:
             self.enter_familycut()
+        self.selection_changed()
+
+    # ------------------------------------------------------------ the Settings window
+    def build_settings(self, settings, remember):
+        """Everything that stays the same from run to run, in a window of its own: made once and hidden when
+        closed, so its boxes keep their values (and the run reads them) while it is not showing."""
+        win = self.settings_win = tk.Toplevel(self.root)
+        win.withdraw()
+        win.title("ProfMute - Settings")
+        win.transient(self.root)
+        win.protocol("WM_DELETE_WINDOW", win.withdraw)
+        outer = ttk.Frame(win, padding=14)
+        outer.pack(fill="both", expand=True)
+        tabs = ttk.Notebook(outer)
+        tabs.pack(fill="both", expand=True)
+        clean = ttk.Frame(tabs, padding=12)
+        files = ttk.Frame(tabs, padding=12)
+        tabs.add(clean, text="Cleaning")
+        tabs.add(files, text="Where files go")
+
+        # --- cleaning: the word list, the models, padding and how the words are muted
+        clean.columnconfigure(1, weight=1)
+        words_label = ttk.Label(clean, text="Word list")
+        words_label.grid(row=0, column=0, sticky="w", pady=4)
+        words_entry = ttk.Entry(clean, textvariable=self.words, width=60)
+        words_entry.grid(row=0, column=1, sticky="ew", padx=8)
+        words_buttons = ttk.Frame(clean)
+        words_buttons.grid(row=0, column=2, sticky="ew")
+        words_browse = ttk.Button(words_buttons, text="Browse...", command=self.browse_words)
+        words_browse.pack(side="left")
+        words_edit = ttk.Button(words_buttons, text="Edit", width=6, command=self.edit_words)
+        words_edit.pack(side="left", padx=(6, 0))
+        for w in (words_label, words_entry, words_browse):
+            Tooltip(w, TIPS["words"])
+        Tooltip(words_edit, TIPS["words_edit"])
+        self.inputs += [words_entry, words_browse, words_edit]
+
+        model_label = ttk.Label(clean, text="Whisper model")
+        model_label.grid(row=1, column=0, sticky="w", pady=4)
+        self.model_box = ttk.Combobox(clean, state="readonly", width=70)
+        self.model_box.bind("<<ComboboxSelected>>", self.model_changed)
+        self.model_box.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(8, 0))
+        for w in (model_label, self.model_box):
+            Tooltip(w, TIPS["model"])
+        self.inputs.append(self.model_box)
+        cached = settings.get("models") if isinstance(settings.get("models"), dict) else {}
+        self.show_models([{"name": name, "note": note, **cached.get(name, {})} for name, note in profmute.load_models()],
+                         settings.get("model"))
+
+        voice_label = ttk.Label(clean, text="Voice model")
+        voice_label.grid(row=2, column=0, sticky="w", pady=4)
+        self.voice_box = ttk.Combobox(clean, state="readonly")
+        self.voice_box.bind("<<ComboboxSelected>>", self.voice_changed)
+        self.voice_box.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(8, 0))
+        for w in (voice_label, self.voice_box):
+            Tooltip(w, TIPS["voice_model"])
+        self.inputs.append(self.voice_box)
+        self.voice_rows = []
+        cached = settings.get("voice_models") if isinstance(settings.get("voice_models"), dict) else {}
+        self.show_voice_models([{"name": m[0], **cached.get(m[0], {})} for m in profmute.load_voice_models()],
+                               settings.get("voice_model"))
+        if not self.separate.get():
+            self.voice_box.configure(state="disabled")
+
+        pad_label = ttk.Label(clean, text="Padding (seconds)")
+        pad_label.grid(row=3, column=0, sticky="w", pady=4)
+        Tooltip(pad_label, TIPS["padding"])
+        pads = ttk.Frame(clean)
+        pads.grid(row=3, column=1, columnspan=2, sticky="w", padx=8)
+        for text, var, tip in (("before the word", self.pad_before, "pad_before"), ("after the word", self.pad_after, "pad_after")):
+            spin = ttk.Spinbox(pads, textvariable=var, from_=0.0, to=2.0, increment=0.05, width=6, format="%.2f")
+            spin.pack(side="left")
+            label = ttk.Label(pads, text=text)
+            label.pack(side="left", padx=(4, 16))
+            for w in (spin, label):
+                Tooltip(w, TIPS[tip])
+            self.inputs.append(spin)
+
+        boxes = ttk.Frame(clean)
+        boxes.grid(row=4, column=1, columnspan=2, sticky="w", padx=8, pady=(8, 0))
+        options = [
+            (0, 0, "Confirm each word with a second listen", self.confirm, remember("confirm", self.confirm), CONFIRM_TIP),
+            (1, 0, "Fade in and out at each mute", self.fade, remember("fade", self.fade), FADE_TIP),
+            (2, 0, "Mute only the dialogue channel (surround)", self.dialogue_only,
+             remember("dialogue_only", self.dialogue_only), DIALOGUE_TIP),
+            (0, 1, "Check the front left/right speakers too", self.front_check,
+             remember("front_check", self.front_check), FRONT_TIP),
+            (1, 1, "Remove only the voice with AI (keeps music)", self.separate, self.separate_changed, SEPARATE_TIP),
+            (2, 1, "Speak a clean word in the actor's voice (AI)", self.speak, remember("speak", self.speak), SPEAK_TIP),
+        ]
+        for r, c, text, var, command, tip in options:
+            box = ttk.Checkbutton(boxes, text=text, variable=var, command=command)
+            box.grid(row=r, column=c, sticky="w", padx=(0, 36), pady=(0 if r == 0 else 4, 0))
+            if var is self.speak:
+                self.speak_box = box
+                if not self.separate.get():   # speaking needs the voice removal
+                    box.configure(state="disabled")
+            Tooltip(box, tip)
+            self.inputs.append(box)
+
+        # --- where files go: the Plex libraries, an output folder instead, the logs, and the look
+        files.columnconfigure(1, weight=1)
+        ttk.Label(files, wraplength=620, justify="left", text=(
+            "Each ProfMute Edition goes to your editions library for movies or TV shows (Plex libraries...), or next "
+            "to its movie when those are not set. Choose an output folder to put them somewhere else instead.")).grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        self.libraries_btn = ttk.Button(files, text="Plex libraries...", command=self.edit_libraries)
+        self.libraries_btn.grid(row=1, column=0, sticky="w", pady=(0, 10))
+        Tooltip(self.libraries_btn, TIPS["libraries"])
+        self.inputs.append(self.libraries_btn)
+        self.out_widgets += self.row(files, 2, "Output folder", self.batch_out, self.browse_batch_out,
+                                     "Leave empty to use your editions libraries, or else next to each movie.",
+                                     tip=TIPS["batch_out"])
+        own = ttk.Checkbutton(files, text="Keep the folder layout in the output folder", variable=self.own_folder,
+                              command=lambda: save_settings(batch_own_folder=self.own_folder.get()))
+        own.grid(row=4, column=1, columnspan=2, sticky="w", padx=8, pady=(4, 0))
+        Tooltip(own, OWN_FOLDER_TIP)
+        self.inputs.append(own)
+        beside = ttk.Checkbutton(files, text="Put the log next to the ProfMute Edition", variable=self.log_beside,
+                                 command=self.log_beside_changed)
+        beside.grid(row=5, column=1, columnspan=2, sticky="w", padx=8, pady=(14, 2))
+        Tooltip(beside, LOG_BESIDE_TIP)
+        self.inputs.append(beside)
+        self.log_widgets = self.row(files, 6, "Log folder", self.log_dir, self.browse_log_dir, tip=TIPS["log_dir"])
+
+        bottom = ttk.Frame(outer)
+        bottom.pack(fill="x", pady=(12, 0))
+        self.dark_box = ttk.Checkbutton(bottom, text="Dark mode", variable=self.dark, command=self.dark_changed)
+        self.dark_box.pack(side="left")
+        Tooltip(self.dark_box, TIPS["dark"])
+        ttk.Button(bottom, text="Close", command=win.withdraw).pack(side="right")
+
+    def show_settings(self):
+        win = self.settings_win
+        if win.state() == "withdrawn":
+            win.update_idletasks()
+            x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - win.winfo_reqwidth()) // 2)
+            y = self.root.winfo_rooty() + 60
+            win.geometry(f"+{x}+{y}")
+            win.deiconify()
+            self.title_bar(win)
+        win.lift()
+        win.focus_set()
+
+    # ------------------------------------------------------------ the list (libraryview.LibraryView)
+    def view_note(self, kind, text):
+        if kind == "note" and not self.fc and not self.proc and not self.reviewing and not self.transcript_win:
+            self.status.set(text or "Ready.")
+
+    def row_status(self, kind, path):
+        """The Status and Subtitles of a row (kind: movie = a movie's folder; episode or file = the file). Read from
+        the folder listings the list has already made, so it never waits for the disk."""
+        key = os.path.normcase(str(path))
+        if kind == "movie":
+            listing = self.view.finder.lists.get(editions._key(path))
+            videos = [n for n, _, _ in listing or [] if libraryview.is_movie_file(Path(n))]
+            chosen = next((s for m, s in self.subs.items() if os.path.dirname(m) == key), None)
+        else:
+            listing = self.view.finder.files(Path(path).parent)
+            videos = [Path(path).name]
+            chosen = self.subs.get(key)
+        if chosen:
+            subs = Path(chosen).name
+        elif listing is None:
+            subs = "..."
+        else:
+            names = {n.lower(): n for n, _, _ in listing}
+            subs = next((names[s] for v in videos for s in (Path(v).stem.lower() + x for x in (".en.srt", ".eng.srt", ".srt"))
+                         if s in names), "inside the movie, if any")
+        return {"status": self.states.get(key, ""), "subs": subs}
+
+    def selection_changed(self):
+        if self.fc:
+            self.picked.configure(text=f"For FamilyCut: {self.fc.get('title') or Path(self.fc['movie']).name}")
+            srt = self.path(self.srt)
+            self.subs_note.configure(text="Subtitles: " + (Path(srt).name if srt else "next to the movie, or inside it"))
+            return
+        items = self.tree.selection()
+        if not items:
+            self.picked.configure(text="Pick a movie (Ctrl or Shift for several, Ctrl+A for all). A show or a "
+                                       "season counts as all its episodes.")
+        elif len(items) == 1:
+            self.picked.configure(text=self.tree.item(items[0], "text"))
+        else:
+            self.picked.configure(text=f"{len(items)} picked")
+        one = [i for i in items if self.view.rows.get(i, {}).get("kind") in ("movie", "episode", "file")]
+        if len(items) == 1 and one:
+            self.subs_note.configure(text="Subtitles: " + self.view.values.get(one[0], {}).get("subs", ""))
+        else:
+            self.subs_note.configure(text="")
+        running = getattr(self, "running", False)
+        for b in (self.subs_btn, self.auto_subs_btn):
+            b.state(["!disabled"] if one and not running else ["disabled"])
+        self.start_btn.state(["!disabled"] if items and not running else ["disabled"])
+
+    def set_subtitle(self):
+        """Choose a subtitle file by hand for the picked movies."""
+        picked = self.view.selected()
+        if not picked:
+            return messagebox.showinfo("ProfMute", "Pick a movie in the list first.")
+        p = filedialog.askopenfilename(title="Choose the subtitle file for the picked movie", filetypes=SUBS,
+                                       initialdir=str(picked[0][1].parent))
+        if p:
+            for _, movie in picked:
+                self.subs[os.path.normcase(str(movie))] = os.path.normpath(p)
+            self.save_subs([m for _, m in picked])
+
+    def clear_subtitle(self):
+        """Back to the subtitles ProfMute finds by itself (next to the movie, or inside it)."""
+        picked = self.view.selected()
+        for _, movie in picked:
+            self.subs.pop(os.path.normcase(str(movie)), None)
+        self.save_subs([m for _, m in picked])
+
+    def save_subs(self, movies):
+        self.subs = dict(list(self.subs.items())[-300:])          # the last 300 choices are kept
+        save_settings(subtitles=self.subs)
+        for movie in movies:
+            self.view.refresh(movie, editions_too=False)
+        self.selection_changed()
+
+    def root_of(self, item):
+        """The folder a picked row's folder layout counts from (for "Keep the folder layout"): the added folder it
+        is in, or its Plex library, or none (a file added by itself)."""
+        while self.tree.parent(item):
+            item = self.tree.parent(item)
+        row = self.view.rows.get(item, {})
+        if row.get("kind") == "folder":
+            return row["path"]
+        if row.get("kind") == "file":
+            return None
+        lib = self.libraries.get("movies" if row.get("kind") == "movie" else "tv")
+        return Path(lib) if lib else None
+
+    def mark(self, movie, status):
+        """A movie's Status in the list (kept for when the list is filled again)."""
+        movie = Path(movie)
+        for key in (os.path.normcase(str(movie)), os.path.normcase(str(movie.parent))):
+            self.states[key] = status
+        for item in self.view.items_of(movie):
+            self.view.set(item, "status", status)
 
     # ------------------------------------------------------------ opened by FamilyCut
 
     def enter_familycut(self):
-        """FamilyCut (the scene cutter) asked for this movie's language to be cleaned: the One movie tab with the
-        movie filled in, every setting as usual, and on Start: listen, the questions, the transcript (always, with
-        FamilyCut's own word swaps already in it), and then, instead of writing a clean copy, the saved analysis
-        and the command that writes from it go back to FamilyCut, which writes the sound when it makes its copy.
+        """FamilyCut (the scene cutter) asked for this movie's language to be cleaned: Start works on that movie
+        (whatever is picked in the list), every setting as usual: listen, the questions, the transcript (always,
+        with FamilyCut's own word swaps already in it), and then, instead of writing a ProfMute Edition, the saved
+        analysis and the command that writes from it go back to FamilyCut, which writes the sound into its
+        FamilyCut Edition.
         The request (a JSON file): movie, srt, title, review (where the analysis is kept), out and out_srt (where
         the write goes later), seed (FamilyCut's word swaps: [{"start", "end", "words", "say", "near"}]) and
         result (where the answer goes; written only when the transcript is done)."""
@@ -1253,27 +1303,28 @@ class App(ttk.Frame):
         self.srt.set(fc.get("srt") or "")
         self.out.set(fc["out"])
         self.out_srt.set(fc.get("out_srt") or "")
-        self.tabs.select(0)
+        self.start_btn.configure(text="Start: clean the language for FamilyCut")
         self.review_transcript.set(True)     # (not saved: ProfMute on its own keeps the user's choice)
         self.dry.set(False)
         self.familycut_lock()
         swaps = [s for s in fc.get("seed") or [] if s.get("say")]
         note = ttk.Label(self, style="Hint.TLabel", wraplength=900, justify="left", text=(
-            f"FamilyCut sent {fc.get('title') or Path(fc['movie']).name}. Check the settings below and press Start. "
-            "ProfMute listens, asks you about the words it is not sure of, and shows you the transcript to check; "
-            "FamilyCut makes the clean copy afterwards, with its scenes cut, so nothing is written here."
+            f"FamilyCut sent {fc.get('title') or Path(fc['movie']).name}. Check the settings (Settings...) and press "
+            "Start: it works on this movie, whatever is picked in the list. ProfMute listens, asks you about the words "
+            "it is not sure of, and shows you the transcript to check; FamilyCut makes the FamilyCut Edition "
+            "afterwards, with its scenes cut, so nothing is written here."
             + (f"\n\nFamilyCut has {len(swaps)} word(s) to say instead (in the transcript in purple). They are said "
                "only with \"Speak a clean word in the actor's voice\" ticked; otherwise they are muted." if swaps else "")
         ))
-        note.pack(before=self.split, fill="x", pady=(0, 8))
+        note.pack(after=self.top, fill="x", pady=(0, 8))
         note.bind("<Configure>", lambda e: note.configure(wraplength=max(300, e.width - 8)))   # as wide as the window
         self.status.set("For FamilyCut: check the settings, then press Start.")
 
     def familycut_lock(self):
-        """For FamilyCut, one movie and no output to choose: FamilyCut decides where the sound goes."""
-        self.tabs.tab(1, state="disabled")
-        for w in self.out_widgets + getattr(self, "fixed_for_familycut", []):   # (the transcript always, no preview)
-            w.configure(state="disabled")
+        """For FamilyCut, one movie and no output to choose: FamilyCut decides where the sound goes (and which
+        subtitles are used)."""
+        for w in self.out_widgets + self.fixed_for_familycut + self.batch_only + [self.subs_btn, self.auto_subs_btn]:
+            w.configure(state="disabled")   # (the transcript always, no preview)
 
     def seed_familycut(self, job):
         """FamilyCut's word swaps go into the saved analysis as transcript changes, on the words Whisper heard
@@ -1375,9 +1426,10 @@ class App(ttk.Frame):
                 s.map(w, background=[("active", c["hover"])], arrowcolor=[("disabled", c["disabled"])])
             s.map("TCombobox", fieldbackground=[("disabled", c["bg"]), ("readonly", c["field"])],
                   selectbackground=[("readonly", c["field"])], selectforeground=[("readonly", c["fg"])])
-            s.configure("TCheckbutton", indicatorbackground=c["field"], indicatorforeground="#ffffff")
-            s.map("TCheckbutton", background=[("active", c["bg"])],
-                  indicatorbackground=[("selected", c["accent"]), ("disabled", c["bg"])])
+            for w in ("TCheckbutton", "TRadiobutton"):
+                s.configure(w, indicatorbackground=c["field"], indicatorforeground="#ffffff")
+                s.map(w, background=[("active", c["bg"])],
+                      indicatorbackground=[("selected", c["accent"]), ("disabled", c["bg"])])
             s.configure("TScrollbar", background=c["button"], bordercolor=c["bg"])
             s.map("TScrollbar", background=[("disabled", c["bg"]), ("active", c["hover"])])
             s.configure("TNotebook", background=c["bg"], tabmargins=(2, 4, 2, 0))
@@ -1403,19 +1455,17 @@ class App(ttk.Frame):
             drop = dict(background="SystemWindow", foreground="SystemWindowText",
                         selectbackground="SystemHighlight", selectforeground="SystemHighlightText")
         s.configure("Big.TLabel", font=("Segoe UI", 12, "bold"))
-        # the batch list's checkboxes are pictures, drawn in this theme's colors and sized for the screen
+        # rows tall enough for the screen's scaling
         size = round(13 * self.root.winfo_fpixels("1i") / 96)
         s.configure("Treeview", rowheight=max(size + 8, font.nametofont("TkDefaultFont").metrics("linespace") + 6))
-        self.boxes = box_images(size, *((c["muted"], c["field"], c["accent"]) if self.dark.get()
-                                        else ("#767676", "#ffffff", "#0067c0")))
-        self.show_boxes()
-        for iid in self.batch:
-            self.show_row(iid)
-        self.list_part.configure(background=c["bg"] if self.dark.get() else self.light_bg)
-        if self.popped:
-            self.title_bar(self.list_part)
+        s.configure("Big.TButton", font=("Segoe UI", 10, "bold"))
+        s.configure("Head.TLabel", font=("Segoe UI", 14, "bold"))
+        s.configure("Muted.TLabel", foreground=c["muted"] if self.dark.get() else "gray40")
+        self.settings_win.configure(background=c["bg"] if self.dark.get() else self.light_bg)
+        if self.settings_win.state() != "withdrawn":
+            self.title_bar(self.settings_win)
         # the model list that drops down is a plain listbox the themes do not reach
-        for box in (self.model_box, self.voice_box):
+        for box in (self.model_box, self.voice_box, self.view.only_box):
             popdown = self.tk.call("ttk::combobox::PopdownWindow", box)
             self.tk.call(f"{popdown}.f.l", "configure", *(x for k, v in drop.items() for x in ("-" + k, v)))
         self.title_bar(self.root)
@@ -1494,22 +1544,6 @@ class App(ttk.Frame):
 
     # ------------------------------------------------------------ one movie: the boxes
 
-    def start_dir(self, var):
-        p = self.path(var) or self.path(self.movie)
-        if not p:
-            return str(HERE)
-        return p if os.path.isdir(p) else os.path.dirname(p)
-
-    def browse_movie(self):
-        p = filedialog.askopenfilename(title="Choose the movie", filetypes=VIDEOS, initialdir=self.start_dir(self.movie))
-        if p:
-            self.movie.set(os.path.normpath(p))
-
-    def browse_srt(self):
-        p = filedialog.askopenfilename(title="Choose the subtitle file", filetypes=SUBS, initialdir=self.start_dir(self.srt))
-        if p:
-            self.srt.set(os.path.normpath(p))
-
     def browse_log_dir(self):
         current = self.path(self.log_dir)
         p = filedialog.askdirectory(title="Choose the folder for logs",
@@ -1517,26 +1551,8 @@ class App(ttk.Frame):
         if p:
             self.log_dir.set(os.path.normpath(p))
 
-    def browse_out(self):
-        current = self.path(self.out)
-        p = filedialog.asksaveasfilename(title="Save the clean copy as", defaultextension=".mkv",
-                                         filetypes=[("Matroska video", "*.mkv")],
-                                         initialdir=self.start_dir(self.out),
-                                         initialfile=os.path.basename(current))
-        if p:
-            self.out.set(os.path.normpath(p))
-
-    def browse_out_srt(self):
-        current = self.path(self.out_srt)
-        p = filedialog.asksaveasfilename(title="Save the clean subtitles as", defaultextension=".srt",
-                                         filetypes=[("Subtitle file", "*.srt")],
-                                         initialdir=self.start_dir(self.out_srt if current else self.out),
-                                         initialfile=os.path.basename(current))
-        if p:
-            self.out_srt.set(os.path.normpath(p))
-
     def movie_changed(self, *_):
-        """Suggest the clean copy's name next to the movie (profmute.clean_stem), unless the output box holds the
+        """Suggest the ProfMute Edition's name next to the movie (profmute.clean_stem), unless the output box holds the
         user's own choice."""
         movie = self.path(self.movie)
         if movie and self.path(self.out) in ("", self.auto_out):
@@ -1560,205 +1576,25 @@ class App(ttk.Frame):
         self.show_log_box()
 
     def show_log_box(self):
-        """The Log folder box is not used while each log goes next to its clean copy."""
+        """The Log folder box is not used while each log goes next to its ProfMute Edition."""
         for w in self.log_widgets:
             w.configure(state="disabled" if self.log_beside.get() or self.proc else "normal")
 
-    # ------------------------------------------------------------ batch: the list
-
-    def add_files(self):
-        picked = filedialog.askopenfilenames(title="Add movies (and subtitle files, if they are not next to them)",
-                                             filetypes=[("Movies and subtitles", VIDEO_GLOB + " *.srt"), ("All files", "*.*")])
-        self.batch_add([Path(os.path.normpath(p)) for p in picked])
-
-    def add_folder(self):
-        folder = filedialog.askdirectory(title="Add a folder of movies or shows, such as your Movies or TV folder",
-                                         initialdir=load_settings().get("batch_folder") or None)
-        if not folder:
-            return
-        folder = Path(os.path.normpath(folder))
-        save_settings(batch_folder=str(folder.parent))
-        self.scanning += 1
-        self.status.set(f"Looking for movies in {folder} ...")
-        self.root.configure(cursor="watch")
-        # a big library on a network share takes a while to list: not in the window's own thread
-        threading.Thread(target=lambda: self.q.put(("scanned", folder, scan_library(folder))), daemon=True).start()
-
-    def scanned(self, folder, found):
-        """A folder has been scanned: add it as a tree of its folders and movies, nothing ticked yet."""
-        self.scanning -= 1
-        if not self.scanning:
-            self.root.configure(cursor="")
-        known = {os.path.normcase(str(d["movie"])) for d in self.batch.values()}
-        found = [(p, side) for p, side in found if os.path.normcase(str(p)) not in known]
-        if not found:
-            self.status.set("Ready.")
-            return messagebox.showinfo("ProfMute", f"No movies found in:\n{folder}" + (
-                "\n\nMovies that are in the list already are not added again." if known else ""))
-        top = self.tree.insert("", "end", text=folder.name or str(folder), open=True, values=(str(folder), "", ""))
-        self.folders[top] = folder
-        rows = {Path("."): top}   # folder below the added one -> its row
-        for p, side in found:
-            iid = self.tree.insert(self.folder_row(rows, folder, p.parent.relative_to(folder)), "end")
-            self.batch[iid] = {"movie": p, "srt": "", "on": False, "root": folder, "side": side}
-            self.show_row(iid)
-        self.show_boxes()
-        self.status.set(f"Added {len(found)} movie(s) from {folder}. Tick the ones to clean.")
-
-    def folder_row(self, rows, root, rel):
-        if rel not in rows:
-            rows[rel] = iid = self.tree.insert(self.folder_row(rows, root, rel.parent), "end", text=rel.name,
-                                               values=("", "", ""))
-            self.folders[iid] = root / rel
-        return rows[rel]
-
-    # ticking
-
-    def files_under(self, iid=""):
-        """The movie rows at or below a row ("" = the whole list), in list order."""
-        if iid in self.batch:
-            return [iid]
-        return [f for child in self.tree.get_children(iid) for f in self.files_under(child)]
-
-    def tree_click(self, event):
-        iid = self.tree.identify_row(event.y)
-        if iid and self.tree.identify_element(event.x, event.y) == "image":   # the checkbox
-            self.toggle([iid])
-            return "break"   # a click on the box ticks; it does not change the selection
-
-    def toggle(self, rows):
-        """Tick the rows, or untick them if everything in them is ticked already."""
-        files = [f for iid in rows for f in self.files_under(iid)]
-        if files:
-            self.tick(files, not all(self.batch[f]["on"] for f in files))
-
-    def tick_all(self, on):
-        self.tick(self.files_under(), on)
-
-    def tick(self, files, on):
-        if self.job:   # the batch running now was made from the ticks at Start
-            return
-        for f in files:
-            self.batch[f]["on"] = on
-        self.show_boxes()
-
-    def show_boxes(self, iid=""):
-        """Draw the checkboxes at and below a row. A folder's box shows whether all, some or none of the movies
-        in it are ticked. -> that row's state"""
-        if iid in self.batch:
-            state = "on" if self.batch[iid]["on"] else "off"
-        else:
-            states = {self.show_boxes(child) for child in self.tree.get_children(iid)}
-            state = states.pop() if len(states) == 1 else "part" if states else "off"
-        if iid:
-            self.tree.item(iid, image=self.boxes[state])
-        return state
-
-    def batch_add(self, paths):
-        """Add movies to the list, ticked; a subtitle file is attached to the movie in the list with the same name."""
-        known = {os.path.normcase(str(d["movie"])) for d in self.batch.values()}
-        for p in paths:
-            if p.suffix.lower() in VIDEO_EXT and os.path.normcase(str(p)) not in known:
-                known.add(os.path.normcase(str(p)))
-                self.batch[self.tree.insert("", "end")] = {"movie": p, "srt": "", "on": True, "root": None,
-                                                          "side": profmute.sidecar_srt(p)}
-        orphans = []
-        for p in paths:
-            if p.suffix.lower() != ".srt":
-                continue
-            rows = [d for d in self.batch.values() if srt_belongs_to(p, d["movie"])] if not is_our_output(p) else []
-            longest = max((len(d["movie"].stem) for d in rows), default=0)   # Movie.Part2.en.srt is not Movie.mkv's
-            rows = [d for d in rows if len(d["movie"].stem) == longest]
-            for d in rows:
-                d["srt"] = str(p)
-            if not rows:
-                orphans.append(p.name)
-        for iid in self.batch:
-            self.show_row(iid)
-        if orphans:
-            messagebox.showinfo("ProfMute", "No movie in the list has a matching name for:\n" + "\n".join(orphans) +
-                                "\n\nAdd its movie first, or select a movie and use Set subtitle.")
-
-    def show_row(self, iid, status=None):
-        d = self.batch[iid]
-        subs = Path(d["srt"]).name if d["srt"] else d["side"].name if d["side"] else "inside the movie, if any"
-        if status is None:
-            status = self.tree.set(iid, "status")
-        folder = "" if self.tree.parent(iid) else str(d["movie"].parent)   # inside a folder row it says so already
-        self.tree.item(iid, text=d["movie"].name, image=self.boxes["on" if d["on"] else "off"],
-                       values=(folder, subs, status))
-
-    def set_subtitle(self):
-        rows = [iid for iid in self.tree.selection() if iid in self.batch]
-        if not rows:
-            return messagebox.showinfo("ProfMute", "Select a movie in the list first (not a folder).")
-        p = filedialog.askopenfilename(title="Choose the subtitle file for the selected movie", filetypes=SUBS,
-                                       initialdir=str(self.batch[rows[0]]["movie"].parent))
-        if p:
-            for iid in rows:
-                self.batch[iid]["srt"] = os.path.normpath(p)
-                self.show_row(iid)
-
-    def remove_selected(self):
-        self.tree.delete(*self.tree.selection())   # a folder goes with everything in it
-        self.batch = {iid: d for iid, d in self.batch.items() if self.tree.exists(iid)}
-        self.folders = {iid: p for iid, p in self.folders.items() if self.tree.exists(iid)}
-        self.show_boxes()
-
-    def clear_batch(self):
-        self.tree.delete(*self.tree.get_children())
-        self.batch.clear()
-        self.folders.clear()
-
-    # room for the list
+    # ------------------------------------------------------------ the divider and the Plex libraries
 
     def keep_divider(self, _event=None):
-        """The divider can be dragged, but not so high that it hides settings, nor so low that no messages show."""
-        top, low = self.split.sashpos(0), self.body.winfo_reqheight()
+        """The divider can be dragged, but not so high that the list disappears, nor so low that no messages show."""
+        top, low = self.split.sashpos(0), 260
         want = min(max(top, low), max(low, self.split.winfo_height() - 80))
         if want != top:
             self.split.sashpos(0, want)
 
-    def pop_list(self):
-        """Give the list and its buttons a window of their own."""
-        part = self.list_part
-        part.grid_forget()
-        self.root.wm_manage(part)
-        part.configure(padx=10, pady=10)
-        wm = lambda *args: self.tk.call("wm", *args[:1], part, *args[1:])
-        wm("title", "ProfMute - batch list")
-        wm("protocol", "WM_DELETE_WINDOW", self.register(self.dock_list))
-        wm("minsize", 600, 300)
-        if ICON.is_file():
-            wm("iconbitmap", str(ICON))
-        saved = load_settings().get("list_geometry")
-        if not (saved and fits_screen(self.root, saved)):
-            r = self.root
-            saved = f"{r.winfo_width()}x{int(r.winfo_screenheight() * 0.75)}+{r.winfo_x() + 40}+{max(0, r.winfo_y())}"
-        wm("geometry", saved)
-        self.list_away.grid(row=0, column=0, columnspan=3, sticky="nw", pady=(20, 0))
-        self.pop_btn.configure(text="Put list back", command=self.dock_list)
-        self.title_bar(part)
-        self.popped = True
-
-    def dock_list(self):
-        """Back into the Batch tab."""
-        if not self.popped:
-            return
-        part = self.list_part
-        save_settings(list_geometry=self.tk.call("wm", "geometry", part))
-        self.root.wm_forget(part)
-        part.configure(padx=0, pady=0)
-        self.list_away.grid_forget()
-        part.grid(row=0, column=0, columnspan=3, sticky="nsew")
-        self.pop_btn.configure(text="Pop out list", command=self.pop_list)
-        self.popped = False
-
     def edit_libraries(self):
         """The Plex libraries window: the four folders, saved in the settings (profmute.load_libraries reads them)."""
-        win = tk.Toplevel(self.root)
+        parent = self.settings_win if self.settings_win.state() != "withdrawn" else self.root
+        win = tk.Toplevel(parent)
         win.title("ProfMute - Plex libraries")
-        win.transient(self.root)
+        win.transient(parent)
         win.resizable(True, False)
         if self.dark.get():
             win.configure(background=DARK["bg"])
@@ -1766,15 +1602,16 @@ class App(ttk.Frame):
         box.pack(fill="both", expand=True)
         box.columnconfigure(1, weight=1)
         ttk.Label(box, wraplength=640, justify="left", text=(
-            "Tell ProfMute where your Plex libraries are, and every clean copy goes to the right clean library by "
-            "itself, unless you choose an output folder for a batch.\n\n"
-            "A movie goes into its own folder in the clean movie library, as \"Movie (Year) {edition-ProfMute}.mkv\". "
-            "An episode goes into its show's folder and season folder in the clean TV library, as "
+            "Tell ProfMute where your Plex libraries are: the list shows them, and every ProfMute Edition goes to the "
+            "right editions library by itself, unless you choose an output folder (FamilyCut Editions go there "
+            "too).\n\n"
+            "A movie goes into its own folder in the movie editions library, as \"Movie (Year) {edition-ProfMute}.mkv\". "
+            "An episode goes into its show's folder and season folder in the TV editions library, as "
             "\"Show {edition-ProfMute}\\Season 1\\<episode>.mkv\".\n\n"
             "Anything in the TV library counts as an episode and anything in the movie library as a movie; a file from "
             "anywhere else is an episode when its name has an episode number (S01E02 or 1x02).")).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
-        rows = (("movies", "Movies"), ("clean_movies", "Clean movies"), ("tv", "TV shows"), ("clean_tv", "Clean TV shows"))
+        rows = (("movies", "Movies"), ("clean_movies", "Movie editions"), ("tv", "TV shows"), ("clean_tv", "TV editions"))
         vars_ = {}
         for r, (key, label) in enumerate(rows, 1):
             var = vars_[key] = tk.StringVar(value=self.libraries.get(key, ""))
@@ -1787,8 +1624,8 @@ class App(ttk.Frame):
                 if p:
                     var.set(os.path.normpath(p))
             ttk.Button(box, text="Browse...", command=browse).grid(row=r, column=2, sticky="ew")
-        ttk.Label(box, style="Hint.TLabel", text="Leave a clean library empty and those clean copies go next to "
-                                                 "their originals, as before.").grid(row=5, column=1, columnspan=2,
+        ttk.Label(box, style="Hint.TLabel", text="Leave an editions library empty and those editions go next to "
+                                                 "their originals.").grid(row=5, column=1, columnspan=2,
                                                                                      sticky="w", padx=8, pady=(4, 0))
         plex_url, plex_token, plex_status = plex_rows(box, 6, profmute.load_plex(), "ProfMute")
 
@@ -1808,13 +1645,12 @@ class App(ttk.Frame):
             for a, b in (("movies", "clean_movies"), ("tv", "clean_tv")):
                 if a in libs and b in libs and profmute.inside(libs[b], libs[a]) or \
                         a in libs and b in libs and profmute.inside(libs[a], libs[b]):
-                    return messagebox.showerror("ProfMute", "A clean library cannot be inside its original library "
+                    return messagebox.showerror("ProfMute", "An editions library cannot be inside its original library "
                                                 "(or the other way round).", parent=win)
             save_settings(libraries=libs, plex={"url": url, "token": token} if url else {})
             self.libraries = profmute.load_libraries()
-            LIBRARIES.clear()
-            LIBRARIES.update(self.libraries)
             self.movie_changed()
+            self.view.load()
             win.destroy()
 
         buttons = ttk.Frame(box)
@@ -1824,7 +1660,7 @@ class App(ttk.Frame):
         win.grab_set()
 
     def browse_batch_out(self):
-        p = filedialog.askdirectory(title="Choose the folder for the clean copies", initialdir=self.path(self.batch_out) or str(HERE))
+        p = filedialog.askdirectory(title="Choose the folder for the ProfMute Editions", initialdir=self.path(self.batch_out) or str(HERE))
         if p:
             self.batch_out.set(os.path.normpath(p))
 
@@ -1884,10 +1720,9 @@ class App(ttk.Frame):
         return [self.python(), "-u", str(SCRIPT), str(movie)]
 
     def start(self):
-        if self.fc:
-            self.dry.set(False)       # FamilyCut needs the analysis, not a preview
-        if self.tabs.index("current") == 1:
+        if not self.fc:
             return self.start_batch()
+        self.dry.set(False)           # FamilyCut needs the analysis, not a preview
         movie, srt, out, out_srt = (self.path(v) for v in (self.movie, self.srt, self.out, self.out_srt))
         dry = self.dry.get()
         if not os.path.isfile(movie):
@@ -1897,7 +1732,7 @@ class App(ttk.Frame):
             return messagebox.showerror("ProfMute", f"This subtitle file does not exist:\n{srt}")
         if not dry:
             if not out:
-                return messagebox.showerror("ProfMute", "Choose where to save the clean copy.")
+                return messagebox.showerror("ProfMute", "Choose where to save the ProfMute Edition.")
             if not out.lower().endswith(".mkv"):
                 out += ".mkv"
                 self.out.set(out)
@@ -1915,7 +1750,7 @@ class App(ttk.Frame):
         shared = self.shared_args(log_box=not beside)
         if not shared:
             return
-        if beside:   # next to the clean copy (in a preview: where it would go)
+        if beside:   # next to the ProfMute Edition (in a preview: where it would go)
             shared += ["--log-dir", os.path.dirname(os.path.abspath(out or movie))]
         if not dry:
             existing = [p for p in (out, out_srt) if p and os.path.exists(p)]
@@ -1938,61 +1773,60 @@ class App(ttk.Frame):
         self.run_jobs(jobs)
 
     def start_batch(self):
-        if self.scanning:
-            return messagebox.showinfo("ProfMute", "A folder is still being searched for movies. Start again when it "
-                                       "is in the list.")
-        if not self.batch:
-            return messagebox.showerror("ProfMute", "Add at least one movie to the list first.")
-        rows = [iid for iid in self.files_under() if self.batch[iid]["on"]]
-        if not rows:
-            return messagebox.showerror("ProfMute", "Tick at least one movie in the list first.")
+        """The movies picked in the list, one after another (a show or a season: all its episodes)."""
+        if not self.tree.selection():
+            return messagebox.showerror("ProfMute", "Pick a movie in the list first (Ctrl or Shift for several, "
+                                        "Ctrl+A for all).")
+        self.root.configure(cursor="watch")
+        self.root.update_idletasks()
+        try:
+            picked = [(movie, self.subs.get(os.path.normcase(str(movie)), ""), self.root_of(item))
+                      for item, movie in self.view.selected()]
+        finally:
+            self.root.configure(cursor="")
+        if not picked:
+            return messagebox.showerror("ProfMute", "No movie file was found in what is picked.")
         dry, out_dir = self.dry.get(), self.path(self.batch_out)
         own_folder, log_beside = self.own_folder.get(), self.log_beside.get()
-        clean_libraries = self.libraries.get("clean_movies") or self.libraries.get("clean_tv")
-        if own_folder and not out_dir and not clean_libraries:
-            return messagebox.showerror("ProfMute", "Choose an output folder first, or set your clean libraries with "
-                                        "\"Plex libraries...\".\n\n\"Keep the folder layout\" "
-                                        "makes the folders inside the output folder.")
         shared = self.shared_args(log_box=not log_beside)
         if not shared:
             return
         shared += ["--conflicts", "ask" if self.batch_ask.get() else "auto"]
         jobs, skipped = [], 0
-        for iid in rows:
-            d = self.batch[iid]
-            movie = d["movie"]
-            # the output folder if one is chosen, else the clean library (Plex libraries...), else beside the movie;
-            # the other places are where a clean copy made earlier may be (other settings, names before 1.6.0)
-            out, *before = profmute.clean_names(movie, self.libraries, out_dir, own_folder, d["root"])
+        for movie, srt, root in picked:
+            # the output folder if one is chosen, else the editions library (Plex libraries...), else beside the
+            # movie; the other places are where a ProfMute Edition made earlier may be (other settings, old names)
+            out, *before = profmute.clean_names(movie, self.libraries, out_dir, own_folder, root)
             if not movie.is_file():
-                self.show_row(iid, "Movie file is missing")
-            elif d["srt"] and not os.path.isfile(d["srt"]):
-                self.show_row(iid, "Subtitle file is missing")
+                self.mark(movie, "Movie file is missing")
+            elif srt and not os.path.isfile(srt):
+                self.mark(movie, "Subtitle file is missing")
             elif not dry and self.skip_done.get() and any(p.exists() for p in [out] + before):
-                self.show_row(iid, "Skipped: clean copy exists")
+                self.mark(movie, "Skipped: has a ProfMute Edition")
             else:
-                cmd = self.command(movie) + shared + (["--srt", d["srt"]] if d["srt"] else []) + \
+                cmd = self.command(movie) + shared + (["--srt", srt] if srt else []) + \
                       (["--log-dir", str(out.parent)] if log_beside else [])
                 jobs.append({"cmd": cmd if dry else cmd + ["--out", str(out)], "out": str(out),
-                             "title": movie.name, "iid": iid, "movie": str(movie)})
-                self.show_row(iid, "Waiting")
+                             "title": movie.name, "batch": True, "movie": str(movie)})
+                self.mark(movie, "Waiting")
                 continue
             skipped += 1
         if not dry:
             outs = [os.path.normcase(j["out"]) for j in jobs]
             if len(set(outs)) < len(outs):
                 for j in jobs:
-                    self.show_row(j["iid"], "")
+                    self.mark(j["movie"], "")
                 same = next(j["out"] for j in jobs if outs.count(os.path.normcase(j["out"])) > 1)
-                return messagebox.showerror("ProfMute", "Two ticked movies have the same file name, so they would "
-                                            f"write the same clean copy:\n{same}\n\nLeave the output folder empty, "
-                                            "tick \"Keep the folder layout\", or untick one of them.")
+                return messagebox.showerror("ProfMute", "Two picked movies have the same file name, so they would "
+                                            f"write the same ProfMute Edition:\n{same}\n\nLeave the output folder "
+                                            "empty, tick \"Keep the folder layout\" (Settings...), or pick only one "
+                                            "of them.")
             existing = [j["out"] for j in jobs if os.path.exists(j["out"])]
-            if existing and not messagebox.askyesno("ProfMute", f"{len(existing)} clean copies already exist and will "
-                                                    "be replaced:\n" + "\n".join(existing[:8]) +
+            if existing and not messagebox.askyesno("ProfMute", f"{len(existing)} ProfMute Edition(s) already exist "
+                                                    "and will be replaced:\n" + "\n".join(existing[:8]) +
                                                     ("\n..." if len(existing) > 8 else "") + "\n\nContinue?"):
                 for j in jobs:
-                    self.show_row(j["iid"], "")
+                    self.mark(j["movie"], "")
                 return
         if not jobs:
             return self.status.set(f"Nothing to do: all {skipped} movie(s) skipped.")
@@ -2033,10 +1867,12 @@ class App(ttk.Frame):
         self.job = job = self.jobs.pop(0)
         self.job_n += 1
         self.writing, self.pending_cr, self.found, self.linebuf = None, False, None, ""
-        if "iid" in job:
+        if job.get("batch"):
             self.write(f"{'' if self.job_n == 1 else chr(10)}===== [{self.job_n}/{self.job_total}] {job['title']} =====\n")
-            self.show_row(job["iid"], {1: "Listening...", 3: "Writing..."}.get(job.get("round"), "Running..."))
-            self.tree.see(job["iid"])
+            self.mark(job["movie"], {1: "Listening...", 3: "Writing..."}.get(job.get("round"), "Running..."))
+            items = self.view.items_of(job["movie"])
+            if items:
+                self.tree.see(items[0])
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
         self.proc = subprocess.Popen(job["cmd"], cwd=HERE, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
@@ -2065,8 +1901,6 @@ class App(ttk.Frame):
                     self.show_voice_models(item[1])
                     save_settings(voice_models={r["name"]: {"size": r.get("size"), "downloaded": r.get("downloaded")}
                                                 for r in item[1]})
-                elif item[0] == "scanned":
-                    self.scanned(item[1], item[2])
                 elif item[0] == "ffmpeg":
                     self.start_btn.configure(state="normal")
                     self.status.set("ffmpeg is installed. Press Start again." if item[1] else "ffmpeg was not installed.")
@@ -2105,7 +1939,7 @@ class App(ttk.Frame):
                     self.pending_cr = False
                 t.insert("end", part)
                 if re.match(r"\d/\d ", part):
-                    batch = f"[{self.job_n}/{self.job_total}] " if self.job and "iid" in self.job else ""
+                    batch = f"[{self.job_n}/{self.job_total}] " if self.job and self.job.get("batch") else ""
                     batch = {1: "Listening ", 3: "Writing "}.get((self.job or {}).get("round"), "") + batch
                     self.status.set(batch + part.strip())
                     if part.startswith("4/4") and self.job:
@@ -2320,7 +2154,7 @@ class App(ttk.Frame):
         self.next_transcript()
 
     def write_round(self):
-        """The last round: every clean copy, written with the answers."""
+        """The last round: every ProfMute Edition, written with the answers."""
         self.reviewing = None
         jobs = [dict(j, cmd=j["write_cmd"], round=3) for j in self.later if j.get("listened")]
         if self.fc:                    # FamilyCut writes the sound itself, when it makes its copy
@@ -2328,7 +2162,7 @@ class App(ttk.Frame):
         self.later = None
         if not jobs:
             return self.batch_done()
-        self.write("\n===== Writing the clean copies =====\n")
+        self.write("\n===== Writing the ProfMute Editions =====\n")
         self.run_jobs(jobs, fresh=False)
 
     def stop_review(self):
@@ -2343,15 +2177,14 @@ class App(ttk.Frame):
         for j in self.transcripts:
             self.job_row(j, "Transcript to review")
         self.reviewing, self.questions, self.later, self.transcripts, self.transcript_win = None, [], None, [], None
-        again = "the same batch" if self.tabs.index("current") == 1 else "again"
-        self.status.set(f"Stopped. Your answers so far are saved: start {again} to carry on.")
+        self.status.set("Stopped. Your answers so far are saved: start the same movies again to carry on.")
         self.write(f"\n===== {self.status.get()} =====\n")
         self.set_running(False)
 
     def job_row(self, job, status):
         """A batch movie's row in the list; a single movie has none."""
-        if job.get("iid"):
-            self.show_row(job["iid"], status)
+        if job.get("batch"):
+            self.mark(job["movie"], status)
 
     # ------------------------------------------------------------ finishing
 
@@ -2361,7 +2194,7 @@ class App(ttk.Frame):
         if self.linebuf:
             self.write(self.linebuf)
             self.linebuf = ""
-        job, batch = self.job, "iid" in self.job
+        job, batch = self.job, bool(self.job.get("batch"))
         if self.cancelled:
             outcome, row = "cancelled", "Cancelled"
             if self.writing and os.path.exists(self.writing):
@@ -2371,7 +2204,7 @@ class App(ttk.Frame):
                 self.write("\nCancelled.\n")
         elif code != 0:
             outcome, row = "failed", "Failed - see the messages"
-            if self.writing and os.path.exists(self.writing):  # a broken file must not pass for a clean copy later
+            if self.writing and os.path.exists(self.writing):  # a broken file must not pass for a ProfMute Edition later
                 os.remove(self.writing)
                 self.write(f"\nRemoved the unfinished output file:\n{self.writing}\n")
         elif self.dry.get():
@@ -2388,12 +2221,14 @@ class App(ttk.Frame):
             row = f"Listened: {asks} question(s)" if asks else "Listened: no questions"
         else:
             self.results[outcome] += 1
+        if outcome == "done" and not listening and not self.dry.get():   # a ProfMute Edition was written
+            self.view.refresh(job["movie"])
         if batch:
-            self.show_row(job["iid"], row)
+            self.mark(job["movie"], row)
             if self.jobs and not self.cancelled:
                 return self.next_job()
             for waiting in self.jobs:
-                self.show_row(waiting["iid"], "Not run")
+                self.mark(waiting["movie"], "Not run")
         if listening and not self.cancelled and self.later and (batch or outcome == "done"):   # on to the questions
             if self.fc and job.get("listened"):
                 self.seed_familycut(job)
@@ -2411,13 +2246,14 @@ class App(ttk.Frame):
         r = self.results
         summary = f"{r['done']} done, {r['failed']} failed, {r['skipped']} skipped" + \
                   (f", {len(self.jobs)} not run" if self.jobs else "")
-        self.status.set(("Batch cancelled: " if self.cancelled else "Batch finished: ") + summary + ".")
+        self.status.set(("Cancelled: " if self.cancelled else "Finished: ") + summary + ".")
         self.write(f"\n===== {self.status.get()} =====\n")
         self.jobs, self.job, self.later = [], None, None
         self.set_running(False)
         threading.Thread(target=self.fetch_models, daemon=True).start()   # a model may have been downloaded just now
 
     def set_running(self, running):
+        self.running = running
         for w in self.inputs:
             w.configure(state="disabled" if running else "readonly" if w in (self.model_box, self.voice_box) else "normal")
         if not running and not self.separate.get():
@@ -2426,12 +2262,12 @@ class App(ttk.Frame):
         if not running:
             self.dry_changed()
             self.show_log_box()
-        other = 1 - self.tabs.index("current")   # no switching tabs mid-run
-        self.tabs.tab(other, state="disabled" if running else "normal")
-        self.start_btn.configure(state="disabled" if running else "normal")
         self.cancel_btn.configure(state="normal" if running else "disabled")
         if self.fc:
+            self.start_btn.configure(state="disabled" if running else "normal")
             self.familycut_lock()
+        else:
+            self.selection_changed()
 
     def cancel(self):
         if self.reviewing or self.transcript_win:
@@ -2461,8 +2297,6 @@ class App(ttk.Frame):
         layout = dict(zoomed=zoomed, divider=self.split.sashpos(0))
         if self.root.state() == "normal":
             layout["window"] = self.root.geometry()
-        if self.popped:
-            layout["list_geometry"] = self.tk.call("wm", "geometry", self.list_part)
         save_settings(**layout)
 
     def restore_layout(self):
@@ -2491,7 +2325,8 @@ def main():
         familycut = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
     root = tk.Tk()
     root.title(f"ProfMute {profmute.__version__}")
-    root.minsize(860, 900)
+    root.minsize(1100, 700)
+    root.geometry("1360x880")
     if ICON.is_file():
         root.iconbitmap(default=str(ICON))
     app = App(root, familycut)

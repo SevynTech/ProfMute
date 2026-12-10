@@ -1,0 +1,398 @@
+"""libraryview - the movie and TV show list that FamilyCut's and ProfMute's main windows are built around, so both
+look and work the same. The same file is in ProfMute and in FamilyCut: change both.
+
+    view = LibraryView(top_frame, list_frame, app="FamilyCut", libraries=load_libraries,
+                       settings=(load_settings, save_settings), columns=[("status", "Status", 200), ...],
+                       status=lambda kind, path: {"status": ...}, filters={"All movies": None, ...})
+
+The top bar (the program's name, Movies / TV shows, Find, Show, Add files..., Add folder...) goes in top_frame, with
+room on its right (view.buttons) for the program's own buttons; the list goes in list_frame. The list is read from
+the Plex library folders (no Plex server is asked): each folder in the movie library is a movie, each in the TV
+library a show with its seasons and episodes. Movies from elsewhere are added with Add files... / Add folder... and
+are kept at the top of the list (in the program's settings: "extra_files", "extra_folders"). After the program's own
+columns come "<program> Edition" and "<other program> Edition": the date each edition was made, found by
+editions.Finder in the background.
+
+A row's kind: movie (a folder in the movie library), show, season, episode, file (a movie or episode added by
+itself), folder (an added folder, or a folder inside one).
+"""
+import os
+import queue
+import re
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, ttk
+
+import editions
+
+VIDEO = editions.VIDEO
+OTHER = {"FamilyCut": "ProfMute", "ProfMute": "FamilyCut"}
+KEEP = 30                       # added files and folders kept in the list
+
+
+def video_in(folder):
+    """The movie file in a movie's folder: the biggest video that is not an edition, a sample or a trailer."""
+    best = None
+    try:
+        for p in Path(folder).iterdir():
+            name = p.name.lower()
+            if p.suffix.lower() not in VIDEO or editions.tags(p.name) or re.search(r"\b(sample|trailer)\b", name):
+                continue
+            size = p.stat().st_size
+            if best is None or size > best[0]:
+                best = (size, p)
+    except OSError:
+        return None
+    return best[1] if best else None
+
+
+def is_movie_file(p):
+    """A video that is a movie or an episode to work on: not an edition, a sample or a trailer."""
+    p = Path(p)
+    return (p.suffix.lower() in VIDEO and not editions.tags(p.name)
+            and not re.search(r"\b(sample|trailer)\b", p.name.lower()))
+
+
+def episode_name(p, show):
+    """A short name for an episode row: "1883 S01E02 Behind Us, a Cliff Bluray-1080p.mkv" in "1883" -> "S01E02 Behind
+    Us, a Cliff"."""
+    name = p.stem
+    if name.lower().startswith(show.lower() + " "):
+        name = name[len(show) + 1:]
+    name = re.sub(r"\s+\S*-(480|576|720|1080|2160)p\b.*$", "", name, flags=re.I)
+    return name.strip(" -") or p.stem
+
+
+def day(found, edition):
+    """The date an edition was made, for its column ("" when there is none)."""
+    hit = found.get(edition) if found else None
+    return time.strftime("%Y-%m-%d", time.localtime(hit[1])) if hit else ""
+
+
+class LibraryView:
+    HEAD, MUTED = "Head.TLabel", "Muted.TLabel"      # ttk styles the program defines
+
+    def __init__(self, top, holder, app, libraries, settings, columns, status, filters, on_select=None,
+                 on_open=None, on_change=None):
+        self.app, self.other = app, OTHER[app]
+        self.libraries, (self.load_settings, self.save_settings) = libraries, settings
+        self.columns, self.status, self.filters = list(columns), status, dict(filters)
+        self.on_select, self.on_open, self.on_change = on_select, on_open, on_change
+        self.rows = {}                  # tree item -> {"path": Path, "kind": ...}
+        self.values = {}                # tree item -> {column: value} (the program's columns and the editions)
+        self.entries = []               # the library's folders (movies or shows)
+        self.found = {}                 # normcase(movie folder or file) -> editions.Finder answer
+        self.finder = editions.Finder({})
+        self.msgs = queue.Queue()
+        self.loading = 0                # which load the background answers belong to
+
+        bar = ttk.Frame(top)
+        bar.pack(fill="x")
+        ttk.Label(bar, text=app, style=self.HEAD).pack(side="left")
+        self.library = tk.StringVar(value="Movies")
+        for name in ("Movies", "TV shows"):
+            ttk.Radiobutton(bar, text=name, value=name, variable=self.library,
+                            command=self.load).pack(side="left", padx=(18 if name == "Movies" else 6, 0))
+        ttk.Label(bar, text="Find").pack(side="left", padx=(24, 4))
+        self.find = tk.StringVar()
+        self.find.trace_add("write", lambda *_: self.fill())
+        ttk.Entry(bar, textvariable=self.find, width=24).pack(side="left")
+        ttk.Label(bar, text="Show").pack(side="left", padx=(18, 4))
+        self.only = tk.StringVar(value=next(iter(self.filters)))
+        self.only_box = ttk.Combobox(bar, textvariable=self.only, values=list(self.filters), state="readonly", width=22)
+        self.only_box.pack(side="left")
+        self.only_box.bind("<<ComboboxSelected>>", lambda e: self.fill())
+        self.buttons = ttk.Frame(bar)               # the program's own buttons (Settings...), rightmost
+        self.buttons.pack(side="right")
+        ttk.Button(bar, text="Add folder...", command=self.add_folder).pack(side="right", padx=(0, 6))
+        ttk.Button(bar, text="Add files...", command=self.add_files).pack(side="right", padx=(0, 6))
+
+        cols = self.columns + [("ed_own", f"{app} Edition", 120), ("ed_other", f"{self.other} Edition", 120)]
+        self.keys = [c[0] for c in cols]
+        self.tree = ttk.Treeview(holder, columns=self.keys, selectmode="extended")
+        self.tree.heading("#0", text="Movie")
+        self.tree.column("#0", width=300, stretch=True)
+        for key, text, w in cols:
+            self.tree.heading(key, text=text)
+            self.tree.column(key, width=w, anchor="w", stretch=False)
+        scroll = ttk.Scrollbar(holder, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.tree.pack(side="left", fill="both", expand=True)
+        self.tree.bind("<<TreeviewOpen>>", lambda e: self.opened(self.tree.focus()))
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self.on_select and self.on_select())
+        self.tree.bind("<Double-1>", lambda e: self.on_open and self.on_open())
+        self.tree.bind("<Control-a>", self.pick_all)
+        self.tree.bind("<Control-A>", self.pick_all)
+        self.tree.bind("<Delete>", lambda e: self.remove_added())
+        self.tree.after(200, self.poll)
+
+    # ------------------------------------------------------------------ reading the library
+    def kind(self):
+        return "movie" if self.library.get() == "Movies" else "show"
+
+    def load(self):
+        """Read the library folder again (and the editions) in the background; the list fills when it is read."""
+        libs = self.libraries() or {}
+        self.finder = editions.Finder(libs)
+        self.found = {}
+        self.loading += 1
+        token, kind = self.loading, self.kind()
+        root = libs.get("movies" if kind == "movie" else "tv")
+        self.entries = []
+        self.fill()
+        if not root:
+            return self.note(f"Set your Plex {'movie' if kind == 'movie' else 'TV'} library in Settings to see it "
+                             "here, or add files.")
+        self.note("Reading the library...")
+
+        def read():
+            try:
+                names = sorted((p for p in Path(root).iterdir() if p.is_dir() and not editions.tags(p.name)),
+                               key=lambda p: p.name.lower())
+            except OSError as e:
+                self.msgs.put(("note", token, f"The library {root} could not be read: {e}"))
+                names = []
+            self.msgs.put(("entries", token, names))
+            if kind == "movie":                     # then which have editions (a second or two on a network drive)
+                batch = {}
+                for p in names:
+                    batch[os.path.normcase(str(p))] = self.finder.movie(p)
+                    if len(batch) >= 150:
+                        self.msgs.put(("found", token, batch))
+                        batch = {}
+                self.msgs.put(("found", token, batch))
+            self.msgs.put(("note", token, ""))
+        threading.Thread(target=read, daemon=True).start()
+
+    def note(self, text):
+        if self.on_change:
+            self.on_change("note", text)
+
+    def poll(self):
+        try:
+            while True:
+                kind, token, data = self.msgs.get_nowait()
+                if token != self.loading:
+                    continue
+                if kind == "entries":
+                    self.entries = data
+                    self.fill()
+                elif kind == "found":
+                    self.found.update(data)
+                    for item, row in self.rows.items():
+                        k = os.path.normcase(str(row["path"]))
+                        if row["kind"] == "movie" and k in data:
+                            self.show(item)
+                    if self.only.get() in self.filters and self.filters[self.only.get()] and \
+                            "Edition" in self.only.get():
+                        self.fill()
+                elif kind == "note":
+                    self.note(data)
+        except queue.Empty:
+            pass
+        self.tree.after(200, self.poll)
+
+    def editions_of(self, kind, path):
+        k = os.path.normcase(str(path))
+        if k not in self.found:
+            if kind == "movie":
+                return None                         # still being looked up
+            self.found[k] = (self.finder.episode(path) if kind == "episode" or self.looks_like_episode(path)
+                             else self.finder.movie(Path(path).parent))
+        return self.found[k]
+
+    def looks_like_episode(self, path):
+        libs = self.finder.libs
+        if editions.inside(path, libs.get("tv")):
+            return True
+        if editions.inside(path, libs.get("movies")):
+            return False
+        return bool(re.search(r"(?i)\bs\d{1,3}[ ._-]?e\d{1,4}\b|\b\d{1,2}x\d{2,3}\b", Path(path).stem))
+
+    def row_values(self, kind, path):
+        """{column: value} for a row: the program's columns, then the editions."""
+        vals = dict(self.status(kind, path) or {}) if kind in ("movie", "episode", "file") else {}
+        if kind in ("movie", "episode", "file"):
+            found = self.editions_of(kind, path)
+            vals["ed_own"] = day(found, self.app) if found is not None else "..."
+            vals["ed_other"] = day(found, self.other) if found is not None else "..."
+        return vals
+
+    def show(self, item):
+        """Show a row's values again."""
+        row = self.rows.get(item)
+        if not row:
+            return
+        self.values[item] = self.row_values(row["kind"], row["path"])
+        self.tree.item(item, values=[self.values[item].get(k, "") for k in self.keys])
+
+    def insert(self, parent, index, text, path, kind, lazy=False):
+        item = self.tree.insert(parent, index, text=text)
+        self.rows[item] = {"path": Path(path), "kind": kind}
+        self.show(item)
+        if lazy:
+            self.tree.insert(item, "end", text="...")       # filled in when opened
+        return item
+
+    def fill(self):
+        self.tree.delete(*self.tree.get_children())
+        self.rows, self.values = {}, {}
+        words = self.find.get().strip().lower()
+        kind = self.kind()
+        self.tree.heading("#0", text="Movie" if kind == "movie" else "Show / episode")
+        self.only_box.state(["!disabled", "readonly"] if kind == "movie" else ["disabled"])
+        only = self.filters.get(self.only.get()) if kind == "movie" else None
+        for p in self.added_folders():
+            if not words or words in p.name.lower():
+                self.insert("", "end", f"{p.name}   ({p.parent})", p, "folder", lazy=True)
+        for p in self.added_files():
+            if words and words not in p.name.lower():
+                continue
+            item = self.insert("", "end", f"{p.name}   ({p.parent})", p, "file")
+            if only and not only(self.values[item]):
+                self.forget(item)
+        for p in self.entries:
+            if words and words not in p.name.lower():
+                continue
+            if kind == "show":
+                self.insert("", "end", p.name, p, "show", lazy=True)
+                continue
+            vals = self.row_values("movie", p)
+            if only and not only(vals):
+                continue
+            item = self.tree.insert("", "end", text=p.name, values=[vals.get(k, "") for k in self.keys])
+            self.rows[item], self.values[item] = {"path": p, "kind": "movie"}, vals
+
+    def forget(self, item):
+        self.tree.delete(item)
+        self.rows.pop(item, None)
+        self.values.pop(item, None)
+
+    def opened(self, item):
+        row = self.rows.get(item)
+        if not row or row["kind"] not in ("show", "season", "folder"):
+            return
+        kids = self.tree.get_children(item)
+        if len(kids) != 1 or self.tree.item(kids[0], "text") != "...":
+            return
+        self.tree.delete(kids[0])
+        try:
+            entries = sorted(Path(row["path"]).iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return
+        for p in entries:
+            if p.is_dir() and not editions.tags(p.name):
+                if row["kind"] in ("show", "folder"):
+                    self.insert(item, "end", p.name, p, "season" if row["kind"] == "show" else "folder", lazy=True)
+            elif is_movie_file(p):
+                if row["kind"] == "folder":
+                    self.insert(item, "end", p.name, p, "file")
+                else:
+                    show = row["path"].name if row["kind"] == "show" else row["path"].parent.name
+                    self.insert(item, "end", episode_name(p, show), p, "episode")
+
+    def pick_all(self, _event=None):
+        """Ctrl+A: pick every row in the list (with Show set to "Not scanned", a whole night's work)."""
+        self.tree.selection_set(self.tree.get_children())
+        return "break"
+
+    # ------------------------------------------------------------------ what is picked
+    def movie_of(self, item):
+        """The movie or episode file of a row (a movie's folder is looked into). -> Path or None."""
+        row = self.rows.get(item)
+        if not row:
+            return None
+        if row["kind"] == "movie":
+            return video_in(row["path"])
+        if row["kind"] in ("episode", "file"):
+            return row["path"]
+        return None
+
+    def selected(self):
+        """The picked movies and episodes: [(tree item, file)]. A picked show, season or folder counts as everything
+        in it (opened in the list to show it)."""
+        out = []
+
+        def take(item):
+            row = self.rows.get(item)
+            if row and row["kind"] in ("show", "season", "folder"):
+                self.tree.item(item, open=True)
+                self.opened(item)
+                for kid in self.tree.get_children(item):
+                    take(kid)
+            elif row:
+                out.append((item, self.movie_of(item)))
+        for item in self.tree.selection():
+            take(item)
+        seen, picked = set(), []
+        for item, m in out:
+            if m and os.path.normcase(str(m)) not in seen:
+                seen.add(os.path.normcase(str(m)))
+                picked.append((item, m))
+        return picked
+
+    def items_of(self, movie):
+        """The rows showing this movie or episode file (or its folder)."""
+        m = os.path.normcase(str(movie))
+        return [item for item, row in self.rows.items()
+                if os.path.normcase(str(row["path"])) == m
+                or (row["kind"] == "movie" and os.path.normcase(str(row["path"])) == os.path.dirname(m))]
+
+    def refresh(self, movie, editions_too=True):
+        """Show a movie's status again after a job (editions_too: look for its editions again)."""
+        if editions_too:
+            self.finder = editions.Finder(self.finder.libs)     # every folder listed afresh
+            for k in (os.path.normcase(str(movie)), os.path.normcase(str(Path(movie).parent))):
+                self.found.pop(k, None)
+        for item in self.items_of(movie):
+            row = self.rows[item]
+            if row["kind"] == "movie" and editions_too:
+                self.found[os.path.normcase(str(row["path"]))] = self.finder.movie(row["path"])
+            self.show(item)
+
+    def set(self, item, key, value):
+        """Change one column of one row (a job's state)."""
+        if item in self.rows and key in self.keys:
+            self.values.setdefault(item, {})[key] = value
+            self.tree.set(item, key, value)
+
+    # ------------------------------------------------------------------ movies from elsewhere
+    def added_files(self):
+        return [Path(p) for p in self.load_settings().get("extra_files", []) if Path(p).exists()]
+
+    def added_folders(self):
+        return [Path(p) for p in self.load_settings().get("extra_folders", []) if Path(p).is_dir()]
+
+    def add_files(self):
+        picked = filedialog.askopenfilenames(parent=self.tree, title="Add movies or episodes",
+                                             filetypes=[("Videos", " ".join(f"*{e}" for e in VIDEO)),
+                                                        ("All files", "*.*")])
+        if not picked:
+            return
+        new = [str(Path(p)) for p in picked]
+        keep = [x for x in self.load_settings().get("extra_files", [])
+                if os.path.normcase(x) not in {os.path.normcase(n) for n in new}]
+        self.save_settings(extra_files=(new + keep)[:KEEP])
+        self.fill()
+
+    def add_folder(self):
+        folder = filedialog.askdirectory(parent=self.tree, title="Add a folder of movies or episodes")
+        if not folder:
+            return
+        folder = str(Path(folder))
+        keep = [x for x in self.load_settings().get("extra_folders", []) if os.path.normcase(x) != os.path.normcase(folder)]
+        self.save_settings(extra_folders=([folder] + keep)[:KEEP])
+        self.fill()
+
+    def remove_added(self):
+        """Delete key: take added files and folders off the list (nothing is deleted from the disk)."""
+        files, folders = self.load_settings().get("extra_files", []), self.load_settings().get("extra_folders", [])
+        gone = {os.path.normcase(str(self.rows[i]["path"])) for i in self.tree.selection()
+                if i in self.rows and self.tree.parent(i) == "" and self.rows[i]["kind"] in ("file", "folder")}
+        if gone:
+            self.save_settings(extra_files=[x for x in files if os.path.normcase(x) not in gone],
+                               extra_folders=[x for x in folders if os.path.normcase(x) not in gone])
+            self.fill()

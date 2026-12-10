@@ -53,79 +53,86 @@ Whisper speech models stay too: they are stored in `%USERPROFILE%\.cache\hugging
 
 To take it all, tick **Remove everything** in the window that appears while uninstalling (it is
 unticked unless you tick it): that also removes the word list, model lists, settings and logs, and
-the Whisper models ProfMute downloaded. Your clean copies and clean subtitles are never removed.
+the Whisper models ProfMute downloaded. Your ProfMute Editions and clean subtitles are never removed.
 
 ## Using it
 
-### One movie
+ProfMute's window is a list of your movies and TV shows, with what to do on the right and the
+messages below. It looks and works like [FamilyCut](https://github.com/SevynTech/FamilyCut)'s.
 
-1. **Movie file**: choose the movie.
-2. **Subtitle file** (optional): leave empty and ProfMute uses a `.srt` next to the movie with the
-   same name, or the subtitles inside the movie file. An accurate subtitle file makes a big
-   difference: see [Use good subtitles](#use-good-subtitles).
-3. **Output file** and **Clean subtitle file** fill themselves in next to the movie. Change them if
-   you like.
-4. Press **Start**.
+1. **Settings... > Where files go > Plex libraries...**: tell ProfMute where your Plex movie and TV
+   libraries are (see [Plex libraries](#plex-libraries)). The list then shows them: **Movies** or
+   **TV shows** at the top, **Find** to look for a title, and **Show** to see only the movies with
+   or without a ProfMute Edition, or with a FamilyCut Edition.
+2. **Pick** a movie, or several (Ctrl or Shift, or Ctrl+A for the whole list). In **TV shows**, picking
+   a show or a season picks all its episodes.
+3. Check the **Subtitles** column: the subtitles each movie will use, found by themselves (a `.srt`
+   next to the movie with the same name, or else the ones inside the movie file). An accurate
+   subtitle file makes a big difference: see [Use good subtitles](#use-good-subtitles). **Set
+   subtitle...** chooses one by hand for the picked movies; **Find them myself** goes back to the
+   ones ProfMute finds.
+4. Press **Make the ProfMute Edition**.
 
 The first run with a model downloads it, which takes a while.
 
-### Batch
+Movies that are not in your Plex libraries (a download, another drive) are added with **Add
+files...** or **Add folder...**. They stay at the top of the list; select one and press Delete to
+take it off the list (nothing is deleted from your disk).
 
-On the **Batch** tab, **Add folder...** shows a folder, such as your Movies or TV folder (a network
-share works too), as a tree of its folders and movies. Nothing is ticked yet: tick the movies,
-shows, seasons or episodes to clean. Ticking a folder ticks everything in it; a folder where only
-some of it is ticked shows a partly filled box. **Tick all** and **Untick all** do the whole list,
-and Space toggles the selected rows.
+The list has two columns for the editions: **ProfMute Edition** and **FamilyCut Edition**, with the
+day each was made. ProfMute and FamilyCut read the same folders, so each one shows what the other
+has made. **Status** shows how each movie's run went.
 
-For a big library, give the list more room: make the window bigger, drag the divider above the
-messages down, or press **Pop out list** to open the list in a window of its own that you can
-maximise or move to another screen (close it to put the list back). ProfMute remembers these sizes.
+### Several movies at once
 
-**Add files...** adds single movies, already ticked. Subtitle files next to a movie are picked up
-by name; a subtitle file from another folder is matched to the movie with the same name, or assign
-one with **Set subtitle...**. Each clean copy goes to your clean library (see
-[Plex libraries](#plex-libraries)) unless you choose an output folder; with neither, it goes next to
+The picked movies run one after another. One failing does not stop the rest, and with "Skip movies
+that already have a ProfMute Edition" (on by default) an interrupted run can simply be started
+again.
+
+**Start it and walk away.** With "Listen to every movie first, then ask me everything at once"
+ticked (the default), the movies run in three rounds, so you only need to be there for the middle
+one:
+
+1. **Listening.** Every movie is listened to and checked against its subtitles, without asking
+   anything. Start a big run at night.
+2. **Questions.** All the questions about all the movies (the conflicts and unresolved words you
+   chose to be asked about) come one after another, each with its movie's name, its number among
+   all of them, and the Play buttons. Answer them in the morning.
+3. **Writing.** Every ProfMute Edition is written with your answers, without asking anything: it
+   runs while you are at work.
+
+Each answer is saved as you give it. If you press **Cancel** or close ProfMute during the
+questions, pick the same movies and start again later: the movies are not listened to again, and
+only the questions you have not answered come back. The saved analyses are kept in a `review` folder
+next to ProfMute until each ProfMute Edition is written (ones never used are removed after a month).
+
+Unticked, each movie is listened to, asked about and written before the next one starts, so the
+run waits for you at every movie with questions.
+
+### Where the ProfMute Editions go
+
+Each ProfMute Edition goes to your editions library (see [Plex libraries](#plex-libraries)) unless
+you choose an **Output folder** in **Settings... > Where files go**; with neither, it goes next to
 its own movie.
 
 With an output folder, "Keep the folder layout in the output folder" (on by default) recreates
-the folders below the one you added, so a library stays a library:
+the folders below the Plex library or the folder you added, so a library stays a library:
 
 ```
 TV\Show\Season 1\Show S01E01.mkv             ->  Output\Show {edition-ProfMute}\Season 1\Show S01E01.mkv
 Movies\Iron Man (2008)\Iron Man (2008).mkv   ->  Output\Iron Man (2008)\Iron Man (2008) {edition-ProfMute}.mkv
 ```
 
-A movie without a folder of its own (added with **Add files...**, or lying loose in the added
+A movie without a folder of its own (added with **Add files...**, or lying loose in an added
 folder) gets one named after it, as in `Output\Iron Man (2008)\Iron Man (2008) {edition-ProfMute}.mkv`.
-
-Only ticked movies run, one after another. One failing does not stop the rest, and movies that
-already have a clean copy are skipped, so an interrupted batch can simply be started again.
-
-**Start it and walk away.** With "Listen to every movie first, then ask me everything at once"
-ticked (the default), a batch runs in three rounds, so you only need to be there for the middle one:
-
-1. **Listening.** Every movie is listened to and checked against its subtitles, without asking
-   anything. Start a big batch at night.
-2. **Questions.** All the questions about all the movies (the conflicts and unresolved words you
-   chose to be asked about) come one after another, each with its movie's name, its number among
-   all of them, and the Play buttons. Answer them in the morning.
-3. **Writing.** Every clean copy is written with your answers, without asking anything: it runs
-   while you are at work.
-
-Each answer is saved as you give it. If you press **Cancel** or close ProfMute during the
-questions, start the same batch again later: the movies are not listened to again, and only the
-questions you have not answered come back. The saved analyses are kept in a `review` folder next to
-ProfMute until each clean copy is written (ones never used are removed after a month).
-
-Unticked, each movie is listened to, asked about and written before the next one starts, so the
-batch waits for you at every movie with questions.
 
 ### Plex libraries
 
-Press **Plex libraries...** (next to Dark mode) and tell ProfMute where four folders are: your
-movie library, the library for clean movies, your TV library and the library for clean TV shows.
-ProfMute remembers them. From then on every clean copy goes to the right clean library by itself,
-unless you choose an output folder for a batch:
+In **Settings... > Where files go**, press **Plex libraries...** and tell ProfMute where four
+folders are: your movie library, the library for movie editions, your TV library and the library
+for TV editions. ProfMute remembers them, and FamilyCut uses the same ones. From then on the list
+shows your libraries, and every ProfMute Edition goes to the right editions library by itself,
+unless you choose an output folder:
 
 ```
 Movies\Iron Man (2008)\Iron Man (2008).mkv
@@ -141,30 +148,34 @@ TV Shows\1883\Season 1\1883 S01E01 1883.mkv
   named after it).
 - **An episode** goes into its show's folder and season folder. When the original has no season
   folder, one is made from the episode number (`Season 2`).
-- **The `{edition-ProfMute}` tag** makes Plex list the clean movie or show as an edition with its own
-  watch progress, instead of a second copy that shows up twice in Continue Watching. Plex keeps
-  editions for whole shows, not single episodes, so for TV the tag is on the show's folder. TV
-  show editions are new in Plex (2026); Plex says they need Plex Pass and Plex Media Server 1.43.3 or
-  newer.
-- **A clean library left empty:** those clean copies go next to their originals, as before. An
+- **The `{edition-ProfMute}` tag** makes Plex list the ProfMute Edition of a movie or show as an
+  edition with its own watch progress, instead of a second copy that shows up twice in Continue
+  Watching. Plex keeps editions for whole shows, not single episodes, so for TV the tag is on the
+  show's folder. TV show editions are new in Plex (2026); Plex says they need Plex Pass and Plex
+  Media Server 1.43.3 or newer.
+- **An editions library left empty:** those ProfMute Editions go next to their originals. An
   episode then goes in a `Show {edition-ProfMute}` folder next to the show's own folder.
-- Clean libraries are never searched for movies to clean, and neither is anything in a folder tagged
-  `{edition-ProfMute}`, so you can add your whole Plex folder to a batch.
+- Editions (ProfMute's and FamilyCut's) are never listed as movies to clean.
 - **Plex server (optional):** Plex often doesn't notice new files on a network drive until its next
   full scan. Fill in your server's address (like `192.168.1.20`; Plex's usual port 32400 is added,
-  or give your own after a colon: `192.168.1.20:32401`) and a token, press **Test**, and after each clean copy ProfMute asks Plex to scan just that copy's folder, so it shows
-  up within seconds. To find your token: in Plex Web pick any movie, choose **...** > **Get Info** >
-  **View XML**, and copy the text after `X-Plex-Token=` at the end of the page's address. ProfMute
-  matches its folders to the server's by name, so it doesn't matter where the drive is mounted on
-  either side. Only your own server is contacted, and the token is never written to the log.
+  or give your own after a colon: `192.168.1.20:32401`) and a token, press **Test**, and after each
+  ProfMute Edition, ProfMute asks Plex to scan just that edition's folder, so it shows up within
+  seconds. To find your token: in Plex Web pick any movie, choose **...** > **Get Info** > **View
+  XML**, and copy the text after `X-Plex-Token=` at the end of the page's address. ProfMute matches
+  its folders to the server's by name, so it doesn't matter where the drive is mounted on either
+  side. Only your own server is contacted, and the token is never written to the log.
 
-Jellyfin and Emby users: point the output folder at a library folder and the clean copies show up
-after its next scan.
+Jellyfin and Emby users: point the output folder at a library folder and the ProfMute Editions show
+up after its next scan.
 
 ### Options
 
-- **Put the log next to the clean copy**: on by default, on both tabs. Untick it and every log
-  goes to the **Log folder** instead, which starts as a `log` folder next to the program.
+The options for each run are on the right of the list. Everything else is in **Settings...**:
+**Cleaning** (the word list, the models, padding and how words are muted) and **Where files go**
+(the Plex libraries, the output folder and the logs), with **Dark mode** at the bottom.
+
+- **Put the log next to the ProfMute Edition**: on by default. Untick it and every log goes to the
+  **Log folder** instead, which starts as a `log` folder next to the program.
 - **Word list**: the list of words to mute. **Edit** opens it. See [Word list](#word-list).
 - **Whisper model**: bigger is more accurate and slower. See [Models](#models).
 - **Padding**: extra silence before and after each word. If you can hear the end of a word, raise
@@ -234,7 +245,7 @@ How it works, for each sentence with a swear:
    with [Reviewing the transcript](#reviewing-the-transcript) you can see every chosen word before
    anything is written and change any of them, or have any other word or phrase replaced with one
    of yours ("Oh, God." becomes "Oh, gosh."). (When a movie is listened to first and written later,
-   as with the transcript review or a batch's three rounds, the words are chosen while listening.)
+   as with the transcript review or the three rounds of several movies, the words are chosen while listening.)
 2. **Saying it.** The voice is separated from the music, and dots.tts, an AI speech model, says the
    sentence again with the clean word, copying the actor's voice and delivery. Only the swear is cut
    out and replaced; the words around it stay the actor's own.
@@ -285,24 +296,24 @@ listened to again on its own. If the two listens disagree about where the word i
 and only the place two of them agree on is muted. If no two agree and the subtitles contain the
 word, every place it was heard is muted.
 
-**Conflicts.** A conflict is a word Whisper heard that the subtitles do not contain. ProfMute plays
-a sound and asks you: it shows the word, the time, what Whisper heard around it and what the
-subtitles say, and **Play** lets you hear those few seconds. Choose **Mute it** or **Leave it**.
-Pressed the wrong one? **Back** returns to the question before (it shows what you answered) so you
-can answer it again, for conflicts and unresolved words alike: nothing is decided until the last
-question of the movie (or, in a batch's question round, of the batch) is answered. In
-a batch, tick "Ask me about conflicts" for the same question (asked all together after every movie
-has been listened to, see [Batch](#batch)), or leave it unticked and three listens decide: the word
-is muted only if two of them hear it in the same place. Without subtitles there are no conflicts;
-everything Whisper hears is muted.
+**Conflicts.** A conflict is a word Whisper heard that the subtitles do not contain. With "Ask me
+about conflicts" ticked, ProfMute plays a sound and asks you: it shows the word, the time, what
+Whisper heard around it and what the subtitles say, and **Play** lets you hear those few seconds.
+Choose **Mute it** or **Leave it**. Pressed the wrong one? **Back** returns to the question before
+(it shows what you answered) so you can answer it again, for conflicts and unresolved words alike:
+nothing is decided until the last question of the movie (or, in the question round of several
+movies, of them all) is answered. With several movies the questions come all together after every
+movie has been listened to (see [Several movies at once](#several-movies-at-once)). Leave it
+unticked and three listens decide: the word is muted only if two of them hear it in the same place.
+Without subtitles there are no conflicts; everything Whisper hears is muted.
 
 ### Reviewing the transcript
 
 A word list cannot know every way a word is used: you may want "butt" and "sex" left alone but
 "butt sex" muted, or "hell" muted except in "a hell of a game". With **Let me review the transcript
-before writing** ticked, you get the last word on every movie before its clean copy is written.
+before writing** ticked, you get the last word on every movie before its ProfMute Edition is written.
 
-After the listening and your answers, a window shows the movie's whole dialogue as the clean copy
+After the listening and your answers, a window shows the movie's whole dialogue as the ProfMute Edition
 will have it, line by line with the time each line starts:
 
 - **Muted words show masked**, like `f*****`, in blue. So any swear you can still read plainly is
@@ -324,12 +335,12 @@ will have it, line by line with the time each line starts:
   place. Your word shows in purple and goes through the same checks. Click it to undo, or
   right-click it to change it, to just mute it, or to leave the words as they were. Where the
   subtitles have the same words, the clean subtitles show yours.
-- **Done** saves your changes. The clean copy and the clean subtitles follow them, and the log lists
+- **Done** saves your changes. The ProfMute Edition and the clean subtitles follow them, and the log lists
   them under `TRANSCRIPT`.
 
-In a batch the transcripts come after all the questions, before any clean copy is written, so the
-batch can still run while you are away: listen overnight, answer and review in the morning, write
-during the day. For a single movie it works the same way, in the same order. If you stop before
+With several movies the transcripts come after all the questions, before any ProfMute Edition is
+written, so the run can still go on while you are away: listen overnight, answer and review in the
+morning, write during the day. For a single movie it works the same way, in the same order. If you stop before
 pressing Done, start again later: the movie is not listened to again, and the transcripts you
 already finished are not asked again.
 
@@ -466,18 +477,18 @@ the `voice-models` folder the first time it is used. The first line of the file 
 
 - `<movie> {edition-ProfMute}.mkv`: the copy with the words muted. Video and other tracks are
   copied as they are; only the cleaned audio track is re-encoded (AAC). The `{edition-ProfMute}`
-  tag makes Plex list the clean copy as an edition of the movie, with its own watch progress, instead
+  tag makes Plex list the ProfMute Edition as an edition of the movie, with its own watch progress, instead
   of a second copy of it that shows up twice in Continue Watching. A movie that already has an
   edition keeps it: `{edition-Extended}` becomes `{edition-Extended ProfMute}`. An episode keeps its
   own name and goes in `<show> {edition-ProfMute}\Season N\` (see [Plex libraries](#plex-libraries)
-  for where); only an episode with no show folder to go in, or a batch writing everything into one
-  output folder, gets `<episode>.clean.mkv`. Clean copies made before 1.6.0 are named
-  `<movie>.clean.mkv`; "Skip movies that already have a clean copy" knows every name and place.
-- `<clean copy name>.en.srt`: the subtitles with the words deleted (or, with **Speak a clean word**, the
+  for where); only an episode with no show folder to go in, or a run writing everything into one
+  output folder, gets `<episode>.clean.mkv`. ProfMute Editions made before 1.6.0 are named
+  `<movie>.clean.mkv`; "Skip movies that already have a ProfMute Edition" knows every name and place.
+- `<edition name>.en.srt`: the subtitles with the words deleted (or, with **Speak a clean word**, the
   spoken word in their place). The lines and their timing are the original file's, shifted only when
   the whole file runs early or late. Media players and Plex pick it up by its name. **The subtitle tracks inside the clean `.mkv` are copies of the originals and still
   contain the words**, so select the `.srt` when watching.
-- `<movie>.profmute.txt`, next to the clean copy unless you chose the log folder: every muted
+- `<movie>.profmute.txt`, next to the ProfMute Edition unless you chose the log folder: every muted
   spot with its time and length, how conflicts were settled, anything `UNRESOLVED`, and the
   settings used.
 
@@ -492,9 +503,9 @@ tools\uv.exe run python profmute.py "D:\Movies\Some Movie.mkv" --confirm
 tools\uv.exe run python profmute.py --help
 ```
 
-To listen now and answer later, as a batch does: run once with `--review-file answers.json`
+To listen now and answer later, as the three rounds do: run once with `--review-file answers.json`
 (it listens, saves the questions and writes nothing), add your answers to that file, then run the
-same command with `--from-review answers.json` instead to write the clean copy.
+same command with `--from-review answers.json` instead to write the ProfMute Edition.
 
 ## Building from source
 

@@ -4,21 +4,40 @@
 
 ### Added
 
-- **Plex sees new clean copies at once.** In **Plex libraries...** you can now give your Plex
-  server's address and token (with a **Test** button). After each clean copy, ProfMute asks Plex to
-  scan just that copy's folder, so it shows up within seconds instead of at the next library scan
-  (Plex often misses new files on a network drive). Only your own server is contacted, and the
-  token is never shown in the log. If Plex can't be reached, the copy is still made.
+- **A new main window: your movies and TV shows.** ProfMute now opens on a list of your Plex movie
+  and TV libraries (set in **Plex libraries...**), the same list FamilyCut has: **Movies** or **TV
+  shows**, **Find**, and **Show** to see only the movies with or without a ProfMute Edition, or with
+  a FamilyCut Edition. Pick one movie or many (Ctrl, Shift, Ctrl+A; a show or a season counts as
+  all its episodes) and press **Make the ProfMute Edition**. **Status** shows how each movie's run
+  went and **Subtitles** which subtitles it will use (**Set subtitle...** to choose one by hand).
+  Movies from elsewhere are added with **Add files...** and **Add folder...** and stay at the top of
+  the list.
+- **ProfMute and FamilyCut see each other's work.** Two columns show the day each movie's ProfMute
+  Edition and FamilyCut Edition were made, found in the same folders by both programs, so
+  FamilyCut's list shows your ProfMute Editions too.
+- **Plex sees new ProfMute Editions at once.** In **Plex libraries...** you can now give your Plex
+  server's address and token (with a **Test** button). After each ProfMute Edition, ProfMute asks
+  Plex to scan just that edition's folder, so it shows up within seconds instead of at the next
+  library scan (Plex often misses new files on a network drive). Only your own server is contacted,
+  and the token is never shown in the log. If Plex can't be reached, the edition is still made.
 - **Works with FamilyCut.** FamilyCut (the scene cutter) can open ProfMute's window for one movie
-  (`profmute_gui.py --familycut <request>`): the One movie tab with the movie filled in and every
-  setting as usual. Press Start and ProfMute listens, asks about the words it is not sure of and shows
-  the transcript, with FamilyCut's own word swaps already in it; then, instead of writing a clean
-  copy, it hands its analysis back to FamilyCut, which writes the sound when it makes its copy.
+  (`profmute_gui.py --familycut <request>`) with every setting as usual. Press Start and ProfMute
+  listens, asks about the words it is not sure of and shows the transcript, with FamilyCut's own
+  word swaps already in it; then, instead of writing a ProfMute Edition, it hands its analysis back
+  to FamilyCut, which writes the sound into its FamilyCut Edition.
 - `--keep-review`: with `--from-review`, keep the saved analysis after writing.
-- `--sound-only`: write only the cleaned audio track, lossless (FLAC), instead of a clean copy.
+- `--sound-only`: write only the cleaned audio track, lossless (FLAC), instead of a ProfMute Edition.
 
 ### Changed
 
+- **"Clean copies" are now called ProfMute Editions** everywhere in ProfMute, and the clean
+  libraries are the **movie editions** and **TV editions** libraries. Nothing changes on disk: the
+  files are named `{edition-ProfMute}` as before.
+- The One movie and Batch tabs are replaced by the list. The options for a run (skip existing
+  editions, ask about conflicts and unresolved words, listen first, review the transcript, preview)
+  are next to it; everything else (word list, models, padding, how words are muted, Plex libraries,
+  output folder, logs, dark mode) is in **Settings...**. "Ask me about conflicts" now applies to a
+  single movie too.
 - The installer and uninstaller ask you to close ProfMute first, so no file is in use while they
   work.
 

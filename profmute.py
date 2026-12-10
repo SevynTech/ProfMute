@@ -5,13 +5,13 @@ Usage:  uv run python profmute.py "C:\\path\\movie.mkv" [--dry] [--srt subs.srt 
                                  [--pad-before 0.02] [--pad-after 0.30] [--device auto|cuda|cpu]
                                  [--confirm] [--conflicts ask|auto] [--unresolved ask|leave]
                                  [--no-fade] [--all-channels] [--no-front-check] [--no-separate] [--voice-model NAME]
-Output: "<name> {edition-ProfMute}.mkv" (or --out), in the clean movie library when one is set in the window's
+Output: "<name> {edition-ProfMute}.mkv" (or --out), in the movie editions library when one is set in the window's
         "Plex libraries...", else next to the original; a TV episode goes in "<show> {edition-ProfMute}\\Season N\\"
-        under its own name, in the clean TV library or else next to the show's folder (see clean_names).
+        under its own name, in the TV editions library or else next to the show's folder (see clean_names).
         Also a log of the muted words,
         <name>.profmute.txt, in a "log" folder next to this program (or --log-dir).
         The original file is never modified.
-        When subtitles are available, also <clean copy name>.en.srt next to the clean copy (or --out-srt):
+        When subtitles are available, also <edition name>.en.srt next to the ProfMute Edition (or --out-srt):
         the same subtitles with the profanity deleted.
 For a window instead of a command line, run profmute_gui.py (or double-click ProfMute.exe).
 
@@ -492,7 +492,7 @@ def work_folder(parent):
 
 def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_front=(), voice=None, speaking=None,
                       sound_only=False):
-    """Write the clean copy: every stream of the movie copied as it is, except the cleaned audio track.
+    """Write the ProfMute Edition: every stream of the movie copied as it is, except the cleaned audio track.
     sound_only: only the cleaned track instead, lossless (FLAC), sample 0 = the track's first sample (--sound-only:
     FamilyCut cuts its scenes from it and encodes the sound once, itself).
 
@@ -530,7 +530,7 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
     free = shutil.disk_usage(out.parent).free
     if free < need * 1.1 + 200e6:
         sys.exit(f"Not enough free space on the drive of {out.parent}: writing the clean audio needs a temporary "
-                 f"file of about {need / 1e9:.1f} GB plus the clean copy itself, and only {free / 1e9:.1f} GB is free.")
+                 f"file of about {need / 1e9:.1f} GB plus the ProfMute Edition itself, and only {free / 1e9:.1f} GB is free.")
 
     tmp = work_folder(out.parent)
     try:
@@ -564,7 +564,7 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
             try:
                 pieces = speak.speak(data, rate, top, dialogue, speaking["sentences"], [p[:2] for p in plan], voice,
                                      speaking["model"], speaking["device"], speaking["words"], sys.modules[__name__])
-            except Exception as e:   # the clean copy must still be written: those words stay muted
+            except Exception as e:   # the ProfMute Edition must still be written: those words stay muted
                 speaking["trouble"] = f"Speaking the clean words failed ({first_line(e)}); those words were muted instead."
                 print("    " + speaking["trouble"])
         mute_samples(data, rate, plan, ramp, fills)
@@ -870,12 +870,12 @@ def sidecar_srt(src):
     return None
 
 
-# ---------------------------------------------------------------- where a clean copy goes (Plex-friendly)
+# ---------------------------------------------------------------- where a ProfMute Edition goes (Plex-friendly)
 # A clean movie is a Plex edition of the movie: "Iron Man (2008) {edition-ProfMute}.mkv". Plex then lists it as a
 # movie of its own with its own watch progress, instead of a second copy of the original that shows up twice in
 # Continue Watching. Plex has no editions for single episodes, only for a whole show, set on the show's folder:
 # a clean episode goes in "<Show> {edition-ProfMute}\Season N\", under its own name.
-# With the Plex libraries set (in the window: "Plex libraries..."), clean copies go to the clean libraries.
+# With the Plex libraries set (in the window: "Plex libraries..."), ProfMute Editions go to the editions libraries.
 
 EDITION = "ProfMute"
 EPISODE = re.compile(r"(?i)\bs(\d{1,3})[ ._-]?e\d{1,4}\b|\b(\d{1,2})x\d{2,3}\b")   # S01E02, s01.e02, 1x02
@@ -903,7 +903,7 @@ def load_plex():
 
 
 def tell_plex(out):
-    """A clean copy was written: ask the Plex server, when one is set, to scan its folder so it shows up at once.
+    """A ProfMute Edition was written: ask the Plex server, when one is set, to scan its folder so it shows up at once.
     Never fails the job: the copy is made either way."""
     plex = load_plex()
     if not plex:
@@ -911,9 +911,9 @@ def tell_plex(out):
     import plexscan
     try:
         said = plexscan.scan(plex["url"], plex["token"], Path(out).parent, "ProfMute")
-        print(said or "Plex: the clean copy is not in one of the server's libraries, so Plex was not asked to scan.")
+        print(said or "Plex: the ProfMute Edition is not in one of the server's libraries, so Plex was not asked to scan.")
     except plexscan.PlexError as e:
-        print(f"Plex could not be told about the clean copy: {e}")
+        print(f"Plex could not be told about the ProfMute Edition: {e}")
 
 
 def _key(p):
@@ -945,7 +945,7 @@ def with_edition(name):
 
 
 def clean_stem(stem):
-    """The clean copy's file name (no extension) beside the original: a movie's edition name, or <episode>.clean
+    """The ProfMute Edition's file name (no extension) beside the original: a movie's edition name, or <episode>.clean
     for an episode with no show folder to put it in."""
     return stem + ".clean" if EPISODE.search(stem) else with_edition(stem)
 
@@ -987,7 +987,7 @@ def _show(src, libs):
 
 
 def _movie_folders(src, libs):
-    """The folder(s) a clean movie goes in, inside a clean library: those it is in inside the Movies library, else its
+    """The folder(s) a clean movie goes in, inside an editions library: those it is in inside the Movies library, else its
     own folder (one named like it), else a new one named after it."""
     src = Path(src)
     if inside(src, libs.get("movies")) and _parts(src.parent, libs["movies"]):
@@ -998,9 +998,9 @@ def _movie_folders(src, libs):
 
 
 def clean_names(src, libraries=None, out_dir=None, keep_layout=False, root=None):
-    """Where the clean copy of src goes (first), then the other places a clean copy of it may already be (for
-    "skip movies that already have a clean copy"). out_dir: the batch's output folder (keep_layout: the folders
-    below root, the folder that was added, are made again inside it); else the clean library, else beside it."""
+    """Where the ProfMute Edition of src goes (first), then the other places a ProfMute Edition of it may already be (for
+    "skip movies that already have a ProfMute Edition"). out_dir: the batch's output folder (keep_layout: the folders
+    below root, the folder that was added, are made again inside it); else the editions library, else beside it."""
     src, libs = Path(src), libraries or {}
     if is_episode(src, libs):
         show, name, below = _show(src, libs)
@@ -1049,7 +1049,7 @@ def clean_names(src, libraries=None, out_dir=None, keep_layout=False, root=None)
 
 def is_clean_copy(path, libraries=None):
     """A file ProfMute wrote (never input): named <name>.clean.*, carrying ProfMute's edition tag in its name or a
-    folder name above it, or inside a clean library."""
+    folder name above it, or inside an editions library."""
     path, libs = Path(path), libraries or {}
     name = path.name.lower()
     if name.endswith(".clean" + path.suffix.lower()) or ".clean." in name:
@@ -1821,7 +1821,7 @@ def find_phrase(words, text, start, end, near=None):
 
 
 def drop_review(path):
-    """After the clean copy is written, its saved analysis and clips are no longer needed."""
+    """After the ProfMute Edition is written, its saved analysis and clips are no longer needed."""
     shutil.rmtree(review_clips(path), ignore_errors=True)
     try:
         os.remove(path)
@@ -1941,7 +1941,7 @@ def choose_clean_words(state, usable_cues):
     try:
         speak.choose_words(sentences, sys.modules[__name__])
     except Exception as e:
-        print(f"    The clean words could not be chosen now ({first_line(e)}); they will be when the clean copy is written.")
+        print(f"    The clean words could not be chosen now ({first_line(e)}); they will be when the ProfMute Edition is written.")
         return []
     return [[s["hit"][j][0], s["hit"][j][1], " ".join(w[2] for w in s["words"][f:l + 1]), s["picks"][j], s["chosen_by"][j]]
             for s in sentences if not s["muted"] and s.get("picks") for j, (f, l) in enumerate(s["swears"])]
@@ -1960,11 +1960,11 @@ def main():
     ap.add_argument("--srt", help="subtitle file to double-check against (default: auto-detect)")
     ap.add_argument("--no-srt", action="store_true", help="skip the subtitle double-check")
     ap.add_argument("--words", help="word list file (default: words.txt next to this program)")
-    ap.add_argument("--out", help="where to write the clean copy (default: \"<name> {edition-ProfMute}.mkv\", so Plex "
-                                     "lists it as an edition of its own, in the clean movie library set in the window, "
+    ap.add_argument("--out", help="where to write the ProfMute Edition (default: \"<name> {edition-ProfMute}.mkv\", so Plex "
+                                     "lists it as an edition of its own, in the movie editions library set in the window, "
                                      "else next to the movie; an episode: \"<show> {edition-ProfMute}\\Season N\\<name>.mkv\" "
-                                     "in the clean TV library, else next to the show's folder)")
-    ap.add_argument("--out-srt", help="where to write the clean subtitles (default: <clean copy name>.en.srt next to it)")
+                                     "in the TV editions library, else next to the show's folder)")
+    ap.add_argument("--out-srt", help="where to write the clean subtitles (default: <edition name>.en.srt next to it)")
     ap.add_argument("--log-dir", help='folder for the log (default: a "log" folder next to this program)')
     ap.add_argument("--pad-before", type=float, default=PAD_BEFORE, help="seconds muted before each word")
     ap.add_argument("--pad-after", type=float, default=PAD_AFTER, help="seconds muted after each word")
@@ -1989,10 +1989,10 @@ def main():
                          "spot, or nothing), leave = list it in the log and mute nothing")
     ap.add_argument("--review-file", help="analyse only: save the questions (conflicts, unresolved words) to this "
                                           "file, to be answered later, and write nothing else")
-    ap.add_argument("--from-review", help="write the clean copy from an analysis saved with --review-file, with the "
+    ap.add_argument("--from-review", help="write the ProfMute Edition from an analysis saved with --review-file, with the "
                                           "answers added to it since; unanswered questions are decided as without asking")
     ap.add_argument("--sound-only", action="store_true", help="write only the cleaned audio track, lossless (FLAC), "
-                                                              "instead of a clean copy of the movie (for FamilyCut)")
+                                                              "instead of a ProfMute Edition of the movie (for FamilyCut)")
     ap.add_argument("--keep-review", action="store_true", help="with --from-review: keep the saved analysis after "
                                                                "writing (FamilyCut writes again from the same one)")
     ap.add_argument("--list-models", action="store_true", help="print the models of models.txt as JSON and exit")
@@ -2091,7 +2091,7 @@ def main():
             merged = [(s, e, w, ", ".join(filter(None, [tag, "also front left/right"])) if i in also_front else tag)
                       for i, (s, e, w, tag) in enumerate(merged)]
 
-    # subtitles with the same words deleted, written next to the clean copy once that exists
+    # subtitles with the same words deleted, written next to the ProfMute Edition once that exists
     srt_text = None
     # your words from the transcript go in the subtitles only where they were said (below); until then, deleted
     said_only = lambda done: dict(picks, mute=[m[:3] + [m[3]] if len(m) > 3 and m[3] and any(h[0] < m[1] and m[0] < h[1] for h in done)
@@ -2125,7 +2125,7 @@ def main():
         return
 
     print("4/4 Writing the clean sound (lossless, for FamilyCut)..." if a.sound_only else
-          "4/4 Writing clean copy (video copied, only the audio is re-encoded)...")
+          "4/4 Writing the ProfMute Edition (video copied, only the audio is re-encoded)...")
     voice, trouble, speaking = None, None, None
     if a.speak:
         import torch

@@ -103,7 +103,7 @@ begin
     Note.WordWrap := True;
     Note.SetBounds(ScaleX(34), ScaleY(88), Form.ClientWidth - ScaleX(50), ScaleY(58));
     Note.Caption := 'Also your word list, settings and the logs in ProfMute''s folder, and the Whisper speech '
-      + 'models it downloaded (about 3 GB, in your user folder). Your clean copies and clean subtitles are never '
+      + 'models it downloaded (about 3 GB, in your user folder). Your ProfMute Editions and clean subtitles are never '
       + 'removed.';
     OkButton := TNewButton.Create(Form);
     OkButton.Parent := Form;

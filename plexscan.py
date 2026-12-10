@@ -1,4 +1,4 @@
-"""plexscan - ask a Plex Media Server to scan the folder a new clean copy was written to, so it shows up at once.
+"""plexscan - ask a Plex Media Server to scan the folder a new edition (ProfMute Edition or FamilyCut Edition) was written to, so it shows up at once.
 
 Plex often does not notice new files on a network share by itself. Given the server's address and a token (Plex's
 password for apps) this tells the server to scan just that one folder (a "partial scan"), which takes seconds.
