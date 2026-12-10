@@ -135,6 +135,12 @@ Each ProfMute Edition goes to your editions library (see [Plex libraries](#plex-
 you choose an **Output folder** in **Settings... > Where files go**; with neither, it goes next to
 its own movie.
 
+**Rather keep each edition with its original?** Leave the editions libraries and the output folder
+empty, and each ProfMute Edition goes in the same folder as its original movie
+(`Movies\Iron Man (2008)\Iron Man (2008) {edition-ProfMute}.mkv`), where Plex lists the two
+together as one movie with two editions. An episode's edition goes in a `Show {edition-ProfMute}`
+folder next to the show's own folder, because Plex keeps editions for whole shows.
+
 With an output folder, "Keep the folder layout in the output folder" (on by default) recreates
 the folders below the Plex library or the folder you added, so a library stays a library:
 
