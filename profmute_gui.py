@@ -21,6 +21,7 @@ import profmute  # for its defaults and file lookups; the work itself runs in a 
 import plexscan  # the Plex server: asked to scan each new ProfMute Edition's folder
 import editions  # both programs' editions (shared with FamilyCut)
 import libraryview  # the list of movies and shows (shared with FamilyCut)
+import notify  # notifications on your phone through ntfy (shared with FamilyCut)
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "profmute.py"
@@ -125,6 +126,10 @@ TIPS = {
              "list muted, as \"<movie> {edition-ProfMute}.mkv\", so Plex lists it as an edition of the movie with its "
              "own watch progress. The original is only read, never changed.\n\nWhile a run is going, this button "
              "reads Add to this run: pick more movies and press it, and they join the run.",
+    "queue": "Every movie in this run and how far it is. Movies added with Add to this run show up here too.",
+    "remove": "Take the picked movies out of the run, if they have not started yet (a movie being worked on now, or "
+              "one already listened to and waiting for your answers, stays: Cancel stops the whole run). A movie "
+              "that is finished is only taken off this list.",
     "cancel": "Stop the run. A ProfMute Edition that was only half written is deleted. Your original movie is never "
               "touched.",
     "dark": "Switch the windows between dark and light colours.",
@@ -179,11 +184,16 @@ BUTTON_TIPS = {
             "but the other words of the line go silent too.",
     "spot": "Silence only ProfMute's best guess at where the word is, worked out from the words around it "
             "that Whisper did hear. Cuts much less, but can miss the word. Use 'Play the spot' first.",
-    "leave_unresolved": "Mute nothing for this line. It stays listed under UNRESOLVED in the log.",
+    "leave_unresolved": "Mute nothing for this line: the sound stays as it is. The word is still taken out of the "
+                        "clean subtitles, and the line stays listed under UNRESOLVED in the log.",
     "leave_rest": "Stop asking for this movie. This line and the remaining unresolved ones are left as they are.",
     "back": "Go back to the question before and answer it again. Nothing is decided until the last question is "
             "answered, so any answer can still be changed.",
 }
+NOTIFY_EVENTS = [("waiting", "When it is waiting for me (questions, or a transcript to check)", True),
+                 ("each", "When each movie is done or fails", False),
+                 ("done", "When a run is done", True)]
+WAIT_QUIET = 120          # seconds since you last did something before "waiting for you" is worth a notification
 ANSWER_WORDS = {"mute": "Mute it", "leave": "Leave it", "auto": "Decide the rest automatically", "line": "Mute the whole line",
                 "spot": "Mute the estimated spot"}   # an earlier answer, as shown when going back to it
 
@@ -900,6 +910,9 @@ class App(ttk.Frame):
         self.transcripts, self.transcript_win = [], None
         self.question_n = self.question_total = 0
         self.running = False     # a run is going (its buttons and options are locked; Start adds to it)
+        self.last_seen = time.time()   # when you last did something (started a run, answered): see notify_waiting
+        self.wait_told = False   # a "waiting for you" notification went out and you have not answered since
+        self.queue_rows = {}     # the run's movies in the queue list: normcase(movie) -> its row
         self.queued = []         # movies added while a run was past its listening round: they run right after it
         self.model_rows = []
 
@@ -997,7 +1010,7 @@ class App(ttk.Frame):
             "is never changed. Forgot one? Pick it while the run is going and press Add to this run.")
                   ).pack(anchor="w", pady=(8, 0))
 
-        ttk.Label(right, text="This run", style="Head.TLabel").pack(anchor="w", pady=(20, 4))
+        ttk.Label(right, text="This run", style="Head.TLabel").pack(anchor="w", pady=(14, 4))
         run_options = [
             ("Skip movies that already have a ProfMute Edition", self.skip_done, None, SKIP_TIP),
             ("Ask me about conflicts", self.batch_ask, remember("batch_ask", self.batch_ask), ASK_TIP),
@@ -1019,10 +1032,28 @@ class App(ttk.Frame):
                 self.fixed_for_familycut.append(box)
             if var in (self.skip_done, self.batch_ask, self.batch_later):
                 self.batch_only.append(box)
-        ttk.Label(right, textvariable=self.status, wraplength=410, justify="left").pack(anchor="w", pady=(16, 0))
+        ttk.Label(right, textvariable=self.status, wraplength=410, justify="left").pack(anchor="w", pady=(10, 0))
+
+        ttk.Label(right, text="Queue", style="Head.TLabel").pack(anchor="w", pady=(12, 4))
+        qb = ttk.Frame(right)
+        qb.pack(side="bottom", anchor="w", pady=(6, 0))
+        self.remove_btn = ttk.Button(qb, text="Remove", command=self.remove_from_queue)
+        self.remove_btn.pack(side="left")
+        Tooltip(self.remove_btn, TIPS["remove"])
+        qframe = ttk.Frame(right)
+        qframe.pack(fill="both", expand=True)
+        self.qtree = ttk.Treeview(qframe, columns=("what", "state"), show="headings", height=5, selectmode="extended")
+        for key, text, w in (("what", "Movie", 250), ("state", "State", 150)):
+            self.qtree.heading(key, text=text)
+            self.qtree.column(key, width=w, anchor="w")
+        qscroll = ttk.Scrollbar(qframe, command=self.qtree.yview)
+        self.qtree.configure(yscrollcommand=qscroll.set)
+        qscroll.pack(side="right", fill="y")
+        self.qtree.pack(side="left", fill="both", expand=True)
+        Tooltip(self.qtree, TIPS["queue"])
 
         pane = ttk.Frame(self.split, padding=(0, 8, 0, 0))
-        self.text = tk.Text(pane, height=10, wrap="word", state="disabled", font=("Consolas", 10))
+        self.text = tk.Text(pane, height=6, wrap="word", state="disabled", font=("Consolas", 10))
         scroll = ttk.Scrollbar(pane, command=self.text.yview)
         scroll.pack(side="right", fill="y")
         self.text.pack(side="left", fill="both", expand=True)
@@ -1058,15 +1089,19 @@ class App(ttk.Frame):
         win.withdraw()
         win.title("ProfMute - Settings")
         win.transient(self.root)
-        win.protocol("WM_DELETE_WINDOW", win.withdraw)
+        win.protocol("WM_DELETE_WINDOW", self.close_settings)
         outer = ttk.Frame(win, padding=14)
         outer.pack(fill="both", expand=True)
         tabs = ttk.Notebook(outer)
         tabs.pack(fill="both", expand=True)
         clean = ttk.Frame(tabs, padding=12)
         files = ttk.Frame(tabs, padding=12)
+        alerts = ttk.Frame(tabs, padding=12)
         tabs.add(clean, text="Cleaning")
         tabs.add(files, text="Where files go")
+        tabs.add(alerts, text="Notifications")
+        alerts.columnconfigure(1, weight=1)
+        self.ntfy_get = notify.rows(alerts, 0, settings.get("ntfy"), "ProfMute", NOTIFY_EVENTS)
 
         # --- cleaning: the word list, the models, padding and how the words are muted
         clean.columnconfigure(1, weight=1)
@@ -1178,7 +1213,37 @@ class App(ttk.Frame):
         self.dark_box = ttk.Checkbutton(bottom, text="Dark mode", variable=self.dark, command=self.dark_changed)
         self.dark_box.pack(side="left")
         Tooltip(self.dark_box, TIPS["dark"])
-        ttk.Button(bottom, text="Close", command=win.withdraw).pack(side="right")
+        ttk.Button(bottom, text="Close", command=self.close_settings).pack(side="right")
+
+    def close_settings(self):
+        """Hide the Settings window, keeping the notification settings (the other boxes are kept as they change)."""
+        try:
+            save_settings(ntfy=self.ntfy_get())
+        except notify.NotifyError as e:
+            return messagebox.showerror("ProfMute", str(e), parent=self.settings_win)
+        self.settings_win.withdraw()
+
+    # ------------------------------------------------------------ notifications (notify: ntfy)
+    def ntfy(self):
+        """The notification settings as they are in the Settings window now (saved or not)."""
+        try:
+            return self.ntfy_get()
+        except notify.NotifyError:
+            return load_settings().get("ntfy") or {}
+
+    def tell(self, event, title, message, priority=notify.NORMAL, tags=()):
+        notify.send(self.ntfy(), event, title, message, priority, tags, "ProfMute",
+                    said=lambda text: self.q.put(("note", text)))
+
+    def notify_waiting(self, what):
+        """You are wanted (a question, a transcript): a notification, unless you were here just now or have one
+        already that you have not answered."""
+        if not self.wait_told and time.time() - self.last_seen > WAIT_QUIET:
+            self.wait_told = True
+            self.tell("waiting", "ProfMute is waiting for you", what, notify.HIGH, ("hourglass",))
+
+    def seen(self):
+        self.last_seen, self.wait_told = time.time(), False
 
     def show_settings(self):
         win = self.settings_win
@@ -1290,6 +1355,41 @@ class App(ttk.Frame):
             self.states[key] = status
         for item in self.view.items_of(movie):
             self.view.set(item, "status", status)
+        row = self.queue_rows.get(os.path.normcase(str(movie)))
+        if row and self.qtree.exists(row):
+            self.qtree.set(row, "state", status or "Waiting")
+
+    def queue_add(self, jobs):
+        """The run's movies in the queue list (each once)."""
+        for j in jobs:
+            key = os.path.normcase(str(j["movie"]))
+            if key not in self.queue_rows:
+                self.queue_rows[key] = self.qtree.insert("", "end", values=(j["title"], self.states.get(key) or "Waiting"))
+
+    def remove_from_queue(self):
+        """The picked movies out of the run, if they have not started (see TIPS["remove"])."""
+        rows = {row: key for key, row in self.queue_rows.items()}
+        kept = 0
+        for row in self.qtree.selection():
+            key = rows.get(row)
+            job = next((j for j in self.jobs + self.queued if os.path.normcase(str(j["movie"])) == key), None)
+            if job is None and self.running and any(os.path.normcase(str(j["movie"])) == key for j in self.run_movies()):
+                kept += 1                       # running now, or listened to and waiting for its questions
+                continue
+            if job is not None:
+                if any(j is job for j in self.jobs):
+                    self.jobs = [j for j in self.jobs if j is not job]
+                    self.job_total -= 1
+                self.queued = [j for j in self.queued if j is not job]
+                if self.later is not None and not job.get("listened"):
+                    self.later = [j for j in self.later if j is not job]
+                self.mark(job["movie"], "Removed from the run")
+                self.write(f"    Removed from the run: {job['title']}\n")
+            self.qtree.delete(row)
+            self.queue_rows.pop(key, None)
+        if kept:
+            messagebox.showinfo("ProfMute", "A movie being worked on now, or one already listened to and waiting for "
+                                "your answers, stays in the run. Cancel stops the whole run.")
 
     # ------------------------------------------------------------ opened by FamilyCut
 
@@ -1821,6 +1921,7 @@ class App(ttk.Frame):
     def add_to_run(self, picked):
         """Movies picked while a run is going. They join it while it is still listening (or, without rounds, while
         it runs); once its questions have started, they run right after it, in rounds of their own if chosen."""
+        self.seen()
         taken = self.run_movies()
         busy = {os.path.normcase(j["movie"]) for j in taken}
         new = [p for p in picked if os.path.normcase(str(p[0])) not in busy]
@@ -1839,11 +1940,13 @@ class App(ttk.Frame):
             self.in_rounds(jobs, add=True)          # listened to now, asked about with the rest
         elif not (listening and not rounds and self.later is None):
             self.queued += jobs
+            self.queue_add(jobs)
             for j in jobs:
                 self.mark(j["movie"], "Waiting: after this run")
             return self.write(f"    Added {len(jobs)} movie(s): they run when this run is done.\n")
         self.jobs += jobs
         self.job_total += len(jobs)
+        self.queue_add(jobs)
         self.write(f"    Added {len(jobs)} movie(s) to this run.\n")
 
     def batch_jobs(self, picked, busy=()):
@@ -1917,8 +2020,13 @@ class App(ttk.Frame):
             self.text.delete("1.0", "end")
             self.text.configure(state="disabled")
             self.results = Counter(skipped=skipped)
+            self.qtree.delete(*self.qtree.get_children())
+            self.queue_rows = {}
+        self.queue_add(jobs)
         self.jobs, self.job_n, self.job_total = list(jobs), 0, len(jobs)
         self.cancelled = False
+        if fresh:
+            self.seen()
         self.set_running(True)
         self.status.set("Starting...")
         self.next_job()
@@ -1961,6 +2069,8 @@ class App(ttk.Frame):
                     self.show_voice_models(item[1])
                     save_settings(voice_models={r["name"]: {"size": r.get("size"), "downloaded": r.get("downloaded")}
                                                 for r in item[1]})
+                elif item[0] == "note":
+                    self.write(item[1] + "\n")
                 elif item[0] == "ffmpeg":
                     self.start_btn.configure(state="normal")
                     self.status.set("ffmpeg is installed. Press Start again." if item[1] else "ffmpeg was not installed.")
@@ -2033,7 +2143,8 @@ class App(ttk.Frame):
         movie = movie or (self.job["title"] if self.job else "")
         if unresolved:
             headline = f"“{info['word']}” somewhere near {info['time'][:8]}"
-            explanation = "The subtitles have this word, but Whisper did not hear it, so nothing is muted yet."
+            explanation = ("The subtitles have this word, but Whisper did not hear it, so nothing is muted yet. "
+                           "Whatever you choose, it is taken out of the clean subtitles.")
             facts = [("Movie", movie),
                      ("Subtitle line", f"{info['line']}   ({info['line_seconds']:.1f} seconds)"),
                      ("Whisper heard", info["heard"] or "(nothing there)"),
@@ -2062,7 +2173,7 @@ class App(ttk.Frame):
             return b
 
         ttk.Label(box, text=headline, style="Big.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(box, text=explanation, style="Hint.TLabel").grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 12))
+        ttk.Label(box, text=explanation, style="Hint.TLabel", wraplength=560, justify="left").grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 12))
         for r, (label, value) in enumerate(facts, 2):
             ttk.Label(box, text=label).grid(row=r, column=0, sticky="nw", pady=3, padx=(0, 14))
             ttk.Label(box, text=value, wraplength=460, justify="left").grid(row=r, column=1, sticky="w", pady=3)
@@ -2087,6 +2198,8 @@ class App(ttk.Frame):
         win.geometry(f"+{max(0, x)}+{max(0, y)}")
         win.lift()
         win.focus_force()
+        self.notify_waiting(f"{number[1] - number[0] + 1} question(s) are waiting for your answers, {movie} first."
+                            if number else f"A question about {movie} is waiting for your answer.")
 
     def play_clip(self, which="clip"):
         clip = self.ask_info.get(which)
@@ -2102,6 +2215,7 @@ class App(ttk.Frame):
 
     def answer(self, reply):
         info = self.ask_info
+        self.seen()
         self.close_ask()
         if reply == "back":
             self.write("    Back to the question before\n")
@@ -2201,10 +2315,12 @@ class App(ttk.Frame):
         if data is None:
             return self.next_transcript()
         self.status.set(f"Waiting for you: the transcript of {job['title']}")
+        self.notify_waiting(f"The transcript of {job['title']} is waiting for you to check.")
         self.job_row(job, "Reviewing the transcript")
         self.transcript_win = Transcript(self, job, data, lambda data, job=job: self.transcript_done(job, data))
 
     def transcript_done(self, job, data):
+        self.seen()
         self.transcript_win = None
         profmute.save_review(job["review"], data)
         picks = data.get("picks") or {}
@@ -2290,6 +2406,10 @@ class App(ttk.Frame):
             self.results[outcome] += 1
         if outcome == "done" and not listening and not self.dry.get():   # a ProfMute Edition was written
             self.view.refresh(job["movie"])
+        if batch and not listening and outcome == "done":
+            self.tell("each", f"Done: {job['title']}", row + ".", tags=("white_check_mark",))
+        elif batch and outcome == "failed":
+            self.tell("each", f"Failed: {job['title']}", "See the messages in ProfMute.", notify.HIGH, ("x",))
         if batch:
             self.mark(job["movie"], row)
             if self.jobs and not self.cancelled:
@@ -2323,6 +2443,9 @@ class App(ttk.Frame):
                   (f", {len(self.jobs)} not run" if self.jobs else "")
         self.status.set(("Cancelled: " if self.cancelled else "Finished: ") + summary + ".")
         self.write(f"\n===== {self.status.get()} =====\n")
+        if not self.cancelled and not self.fc:
+            self.tell("done", "ProfMute is done", summary[0].upper() + summary[1:] + ".",
+                      notify.HIGH if r["failed"] else notify.NORMAL, ("tada",))
         self.jobs, self.job, self.later = [], None, None
         self.set_running(False)
         threading.Thread(target=self.fetch_models, daemon=True).start()   # a model may have been downloaded just now
@@ -2369,7 +2492,7 @@ class App(ttk.Frame):
     def remember_layout(self):
         """The window's size and place, the divider and the list's own window, for the next start."""
         zoomed = self.root.state() == "zoomed"
-        layout = dict(zoomed=zoomed, divider=self.split.sashpos(0))
+        layout = dict(zoomed=zoomed, split=self.split.sashpos(0))   # ("divider" before the queue list came)
         if self.root.state() == "normal":
             layout["window"] = self.root.geometry()
         save_settings(**layout)
@@ -2380,9 +2503,9 @@ class App(ttk.Frame):
             self.root.geometry(s["window"])
         if s.get("zoomed"):
             self.root.state("zoomed")
-        if isinstance(s.get("divider"), int):
+        if isinstance(s.get("split"), int):
             self.root.update()   # the window at its full size first, or the divider is fitted into a smaller one
-            self.split.sashpos(0, s["divider"])
+            self.split.sashpos(0, s["split"])
             self.keep_divider()
 
 

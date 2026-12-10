@@ -15,8 +15,9 @@ muted so you can check its work.
 Which words count is up to you: the word list is a plain text file you can change (see
 [Word list](#word-list)), and every word ProfMute is unsure about can be put to you to hear and decide.
 
-Everything runs on your own PC. Nothing about your movies is sent anywhere (the only thing ProfMute
-ever contacts is your own Plex server, if you choose to set one; see [Plex server](#plex-server)).
+Everything runs on your own PC. Nothing about your movies is sent anywhere. The only things ProfMute
+ever contacts are your own Plex server and an ntfy server for notifications, and only if you choose to
+set them (see [Plex server](#plex-server) and [Notifications](#notifications)).
 
 ## Its sister program: FamilyCut
 
@@ -100,8 +101,12 @@ files...** or **Add folder...**. They stay at the top of the list; select one an
 take it off the list (nothing is deleted from your disk).
 
 The list has two columns for the editions: **ProfMute Edition** and **FamilyCut Edition**, with the
-day each was made. ProfMute and FamilyCut read the same folders, so each one shows what the other
-has made. **Status** shows how each movie's run went.
+day each was made (the day the edition's file was last changed, read from the file itself). ProfMute and
+FamilyCut read the same folders, so each one shows what the other has made. **Status** shows how each
+movie's run went.
+
+The **Queue** on the right lists every movie in the run and how far it is, and the messages below the
+list show what ProfMute is doing. Drag the divider between them to give either more room.
 
 ### Several movies at once
 
@@ -112,8 +117,9 @@ again.
 **Forgot one?** While a run is going, the button reads **Add to this run**: pick more movies and
 press it. While the movies are still being listened to, the new ones join them (and their questions
 come with the rest); once the questions have started, they run right after this run, in rounds of
-their own. A movie already in the run is not added twice, and **Cancel** also drops the ones still
-waiting.
+their own. Either way the movie shows up in the **Queue**. A movie already in the run is not added
+twice. **Remove** takes picked movies out of the run if they have not started yet, and **Cancel**
+stops the run and drops the ones still waiting.
 
 **Start it and walk away.** With "Listen to every movie first, then ask me everything at once"
 ticked (the default), the movies run in three rounds, so you only need to be there for the middle
@@ -216,6 +222,24 @@ To find your token: in Plex Web, pick any movie, choose **...** > **Get Info** >
 copy the text after `X-Plex-Token=` at the end of the page's address. The address is your server's,
 like `192.168.1.20` (Plex's usual port 32400 is added, or give your own after a colon:
 `192.168.1.20:32401`).
+
+### Notifications
+
+Optional. ProfMute can tell your phone when it needs you, so a long run can go on while you are
+somewhere else: when it is waiting for your answers or for you to check a transcript (only if you have
+not been at the PC for the last two minutes, and once until you answer), when each movie is done or
+fails, and when the whole run is done. Choose which in **Settings... > Notifications**. It uses
+[ntfy](https://ntfy.sh), a free notification service you can also run yourself.
+
+**Where to get it.** Install the free ntfy app (Android or iPhone), subscribe to a topic (any name you
+make up), and type the same topic in **Settings... > Notifications**. Press **Send a test** to check. The server is
+`https://ntfy.sh` unless you run your own: give its address instead (`https://ntfy.example.com`, or
+`http://192.168.1.30:8080` on your own network). For a server or topic that needs a login, fill in the user name and
+password, or put an access token in the password box with no user name.
+
+**What is sent.** Only a short message such as "Done: Iron Man (2008).mkv", to the server you named, and only
+while a topic is filled in. Anyone who knows a topic on ntfy.sh can read it, so pick a long name nobody would guess,
+or use your own server. The settings, password included, are kept only in ProfMute's settings on your PC.
 
 ### Options
 
@@ -338,7 +362,9 @@ by ear.
 Tick "Let me hear and decide unresolved words" and ProfMute asks you about each of those instead.
 It knows which subtitle line the word is in, but not exactly when it is said, so it offers three
 choices after you have played the line: mute the whole line, mute only its best guess at the spot
-(worked out from the words around it that Whisper did hear, and playable first), or leave it.
+(worked out from the words around it that Whisper did hear, and playable first), or leave it. Whichever you
+choose, and also when you are not asked, the word is taken out of the clean subtitles, so a swear
+nobody can really hear is not shown on screen either ("What the hell?" becomes "What the?").
 
 **Second listens.** With "Confirm each word with a second listen" ticked, every word found is
 listened to again on its own. If the two listens disagree about where the word is, a third decides,

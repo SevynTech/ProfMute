@@ -28,6 +28,11 @@
 - **Add to a run that is going.** While ProfMute is working, the button reads **Add to this run**:
   pick the movie you forgot and press it. It joins the run while the movies are still being listened
   to, or runs right after it once the questions have started.
+- **A queue list**, as FamilyCut has: every movie in the run and how far it is, and **Remove** to take
+  out movies that have not started yet.
+- **Notifications on your phone** through ntfy (ntfy.sh or your own server; **Settings... >
+  Notifications**): when ProfMute is waiting for your answers or a transcript, when each movie is done
+  or fails, and when a run is done. Off until you fill in a topic.
 - **Deleted editions are noticed.** The list looks for editions again when you switch back to
   ProfMute's window or press F5, so it shows what is really there after you delete some.
 - `--keep-review`: with `--from-review`, keep the saved analysis after writing.
