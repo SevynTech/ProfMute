@@ -123,7 +123,8 @@ TIPS = {
                  "word; lower it if the start of the next word gets cut off.",
     "start": "Make a ProfMute Edition of every picked movie, one after another: the movie with the words on your "
              "list muted, as \"<movie> {edition-ProfMute}.mkv\", so Plex lists it as an edition of the movie with its "
-             "own watch progress. The original is only read, never changed.",
+             "own watch progress. The original is only read, never changed.\n\nWhile a run is going, this button "
+             "reads Add to this run: pick more movies and press it, and they join the run.",
     "cancel": "Stop the run. A ProfMute Edition that was only half written is deleted. Your original movie is never "
               "touched.",
     "dark": "Switch the windows between dark and light colours.",
@@ -898,6 +899,8 @@ class App(ttk.Frame):
         self.later_transcript = False   # its transcript round: on or not, the movies still to review, the window open
         self.transcripts, self.transcript_win = [], None
         self.question_n = self.question_total = 0
+        self.running = False     # a run is going (its buttons and options are locked; Start adds to it)
+        self.queued = []         # movies added while a run was past its listening round: they run right after it
         self.model_rows = []
 
         settings = load_settings()
@@ -991,7 +994,8 @@ class App(ttk.Frame):
         ttk.Label(right, style="Muted.TLabel", wraplength=410, justify="left", text=(
             "ProfMute listens to each picked movie, checks what it hears against the subtitles, and makes its "
             "ProfMute Edition with the words on your list muted. The movies run one after another; the original "
-            "is never changed.")).pack(anchor="w", pady=(8, 0))
+            "is never changed. Forgot one? Pick it while the run is going and press Add to this run.")
+                  ).pack(anchor="w", pady=(8, 0))
 
         ttk.Label(right, text="This run", style="Head.TLabel").pack(anchor="w", pady=(20, 4))
         run_options = [
@@ -1237,7 +1241,8 @@ class App(ttk.Frame):
         running = getattr(self, "running", False)
         for b in (self.subs_btn, self.auto_subs_btn):
             b.state(["!disabled"] if one and not running else ["disabled"])
-        self.start_btn.state(["!disabled"] if items and not running else ["disabled"])
+        self.start_btn.state(["!disabled"] if items else ["disabled"])   # while running: adds to the run
+        self.start_btn.configure(text="Add to this run" if running else "Make the ProfMute Edition")
 
     def set_subtitle(self):
         """Choose a subtitle file by hand for the picked movies."""
@@ -1773,7 +1778,8 @@ class App(ttk.Frame):
         self.run_jobs(jobs)
 
     def start_batch(self):
-        """The movies picked in the list, one after another (a show or a season: all its episodes)."""
+        """The movies picked in the list, one after another (a show or a season: all its episodes); while a run is
+        going, they are added to it."""
         if not self.tree.selection():
             return messagebox.showerror("ProfMute", "Pick a movie in the list first (Ctrl or Shift for several, "
                                         "Ctrl+A for all).")
@@ -1786,11 +1792,68 @@ class App(ttk.Frame):
             self.root.configure(cursor="")
         if not picked:
             return messagebox.showerror("ProfMute", "No movie file was found in what is picked.")
+        if self.running:
+            return self.add_to_run(picked)
+        built = self.batch_jobs(picked)
+        if not built:
+            return
+        jobs, skipped = built
+        if not jobs:
+            return self.status.set(f"Nothing to do: all {skipped} movie(s) skipped.")
+        self.later = None
+        if self.wants_rounds():
+            self.in_rounds(jobs)
+        self.run_jobs(jobs, skipped)
+
+    def wants_rounds(self):
+        """Listen to every movie first, ask everything together, then write: three rounds (see LATER_TIP)."""
+        return not self.dry.get() and (self.review_transcript.get() or
+                                       self.batch_later.get() and (self.batch_ask.get() or self.ask_unresolved.get()))
+
+    def run_movies(self):
+        """Every job of the run going now (the one running, those waiting, those listened to for later rounds, and
+        those added to run after it)."""
+        jobs = ([self.job] if self.job else []) + self.jobs + (self.later or []) + self.queued
+        if self.reviewing:
+            jobs.append(self.reviewing[0])
+        return jobs
+
+    def add_to_run(self, picked):
+        """Movies picked while a run is going. They join it while it is still listening (or, without rounds, while
+        it runs); once its questions have started, they run right after it, in rounds of their own if chosen."""
+        taken = self.run_movies()
+        busy = {os.path.normcase(j["movie"]) for j in taken}
+        new = [p for p in picked if os.path.normcase(str(p[0])) not in busy]
+        if not new:
+            return messagebox.showinfo("ProfMute", "The picked movies are already in this run.")
+        built = self.batch_jobs(new, {os.path.normcase(j["out"]) for j in taken})
+        if not built:
+            return
+        jobs, skipped = built
+        self.results["skipped"] += skipped
+        if not jobs:
+            return messagebox.showinfo("ProfMute", "Nothing to add: the picked movies already have a ProfMute Edition.")
+        rounds = self.wants_rounds()
+        listening = self.proc and not self.reviewing and not self.transcript_win
+        if listening and rounds and self.later is not None and (self.job or {}).get("round") == 1:
+            self.in_rounds(jobs, add=True)          # listened to now, asked about with the rest
+        elif not (listening and not rounds and self.later is None):
+            self.queued += jobs
+            for j in jobs:
+                self.mark(j["movie"], "Waiting: after this run")
+            return self.write(f"    Added {len(jobs)} movie(s): they run when this run is done.\n")
+        self.jobs += jobs
+        self.job_total += len(jobs)
+        self.write(f"    Added {len(jobs)} movie(s) to this run.\n")
+
+    def batch_jobs(self, picked, busy=()):
+        """The jobs for picked movies [(movie, subtitle, root)] with this run's settings -> (jobs, skipped), or None
+        after telling the user what is wrong. busy: the output files of the run going now (normcase)."""
         dry, out_dir = self.dry.get(), self.path(self.batch_out)
         own_folder, log_beside = self.own_folder.get(), self.log_beside.get()
         shared = self.shared_args(log_box=not log_beside)
         if not shared:
-            return
+            return None
         shared += ["--conflicts", "ask" if self.batch_ask.get() else "auto"]
         jobs, skipped = [], 0
         for movie, srt, root in picked:
@@ -1813,10 +1876,11 @@ class App(ttk.Frame):
             skipped += 1
         if not dry:
             outs = [os.path.normcase(j["out"]) for j in jobs]
-            if len(set(outs)) < len(outs):
+            if len(set(outs)) < len(outs) or busy and set(outs) & set(busy):
                 for j in jobs:
                     self.mark(j["movie"], "")
-                same = next(j["out"] for j in jobs if outs.count(os.path.normcase(j["out"])) > 1)
+                same = next(j["out"] for j in jobs if outs.count(os.path.normcase(j["out"])) > 1
+                            or os.path.normcase(j["out"]) in busy)
                 return messagebox.showerror("ProfMute", "Two picked movies have the same file name, so they would "
                                             f"write the same ProfMute Edition:\n{same}\n\nLeave the output folder "
                                             "empty, tick \"Keep the folder layout\" (Settings...), or pick only one "
@@ -1827,26 +1891,22 @@ class App(ttk.Frame):
                                                     ("\n..." if len(existing) > 8 else "") + "\n\nContinue?"):
                 for j in jobs:
                     self.mark(j["movie"], "")
-                return
-        if not jobs:
-            return self.status.set(f"Nothing to do: all {skipped} movie(s) skipped.")
-        # listen to every movie first, ask everything together, then write: three rounds (see LATER_TIP)
-        self.later = None
-        if not dry and (self.review_transcript.get() or
-                        self.batch_later.get() and (self.batch_ask.get() or self.ask_unresolved.get())):
-            self.in_rounds(jobs)
-        self.run_jobs(jobs, skipped)
+                return None
+        return jobs, skipped
 
-    def in_rounds(self, jobs):
+    def in_rounds(self, jobs, add=False):
         """Listen to every movie, then the questions and transcripts, then write (see LATER_TIP): each job gets
-        its saved analysis, and the command for each round."""
+        its saved analysis, and the command for each round. add: jobs joining a run that is still listening."""
         REVIEW.mkdir(exist_ok=True)
         prune_reviews()
         for j in jobs:
             path = self.fc["review"] if self.fc else str(review_file(j["movie"], j["out"]))
             j.update(review=path, round=1, write_cmd=j["cmd"] + ["--from-review", path] + (["--keep-review"] if self.fc else []),
                      cmd=j["cmd"] + ["--review-file", path])
-        self.later, self.later_transcript = jobs[:], self.review_transcript.get()
+        if add:
+            self.later += jobs
+        else:
+            self.later, self.later_transcript = jobs[:], self.review_transcript.get()
 
     # ------------------------------------------------------------ running
 
@@ -2177,9 +2237,16 @@ class App(ttk.Frame):
         for j in self.transcripts:
             self.job_row(j, "Transcript to review")
         self.reviewing, self.questions, self.later, self.transcripts, self.transcript_win = None, [], None, [], None
+        self.drop_queued()
         self.status.set("Stopped. Your answers so far are saved: start the same movies again to carry on.")
         self.write(f"\n===== {self.status.get()} =====\n")
         self.set_running(False)
+
+    def drop_queued(self):
+        """The run stopped: the movies added to run after it are not run."""
+        for j in self.queued:
+            self.mark(j["movie"], "Not run")
+        self.queued = []
 
     def job_row(self, job, status):
         """A batch movie's row in the list; a single movie has none."""
@@ -2243,6 +2310,14 @@ class App(ttk.Frame):
         threading.Thread(target=self.fetch_models, daemon=True).start()   # a model may have been downloaded just now
 
     def batch_done(self):
+        if self.queued and not self.cancelled:          # movies added once the run was past listening: now
+            jobs, self.queued = self.queued, []
+            self.write(f"\n===== The {len(jobs)} movie(s) added during the run =====\n")
+            self.later = None
+            if self.wants_rounds():
+                self.in_rounds(jobs)
+            return self.run_jobs(jobs, fresh=False)
+        self.drop_queued()
         r = self.results
         summary = f"{r['done']} done, {r['failed']} failed, {r['skipped']} skipped" + \
                   (f", {len(self.jobs)} not run" if self.jobs else "")

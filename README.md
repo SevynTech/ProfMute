@@ -109,6 +109,12 @@ The picked movies run one after another. One failing does not stop the rest, and
 that already have a ProfMute Edition" (on by default) an interrupted run can simply be started
 again.
 
+**Forgot one?** While a run is going, the button reads **Add to this run**: pick more movies and
+press it. While the movies are still being listened to, the new ones join them (and their questions
+come with the rest); once the questions have started, they run right after this run, in rounds of
+their own. A movie already in the run is not added twice, and **Cancel** also drops the ones still
+waiting.
+
 **Start it and walk away.** With "Listen to every movie first, then ask me everything at once"
 ticked (the default), the movies run in three rounds, so you only need to be there for the middle
 one:

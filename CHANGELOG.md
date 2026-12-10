@@ -25,6 +25,9 @@
   listens, asks about the words it is not sure of and shows the transcript, with FamilyCut's own
   word swaps already in it; then, instead of writing a ProfMute Edition, it hands its analysis back
   to FamilyCut, which writes the sound into its FamilyCut Edition.
+- **Add to a run that is going.** While ProfMute is working, the button reads **Add to this run**:
+  pick the movie you forgot and press it. It joins the run while the movies are still being listened
+  to, or runs right after it once the questions have started.
 - **Deleted editions are noticed.** The list looks for editions again when you switch back to
   ProfMute's window or press F5, so it shows what is really there after you delete some.
 - `--keep-review`: with `--from-review`, keep the saved analysis after writing.
