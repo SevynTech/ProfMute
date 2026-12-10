@@ -1,5 +1,5 @@
 """libraryview - the movie and TV show list that FamilyCut's and ProfMute's main windows are built around, so both
-look and work the same. The same file is in ProfMute and in FamilyCut: change both.
+look and work the same. The same file is in ProfMute, FamilyCut and SubSync: change all three.
 
     view = LibraryView(top_frame, list_frame, app="FamilyCut", libraries=load_libraries,
                        settings=(load_settings, save_settings), columns=[("status", "Status", 200), ...],
@@ -12,7 +12,8 @@ library a show with its seasons and episodes. Movies from elsewhere are added wi
 are kept at the top of the list (in the program's settings: "extra_files", "extra_folders"). After the program's own
 columns come "<program> Edition" and "<other program> Edition": the date each edition was made, found by
 editions.Finder in the background, and looked for again (recheck) on F5 and whenever the window is switched back to,
-so an edition deleted, or made by the other program, shows without starting again.
+so an edition deleted, or made by the other program, shows without starting again. A program that makes no
+editions (SubSync) has no edition columns.
 
 A row's kind: movie (a folder in the movie library), show, season, episode, file (a movie or episode added by
 itself), folder (an added folder, or a folder inside one).
@@ -77,7 +78,8 @@ class LibraryView:
 
     def __init__(self, top, holder, app, libraries, settings, columns, status, filters, on_select=None,
                  on_open=None, on_change=None):
-        self.app, self.other = app, OTHER[app]
+        self.app, self.other = app, OTHER.get(app)
+        self.with_editions = self.other is not None     # SubSync makes no editions: no edition columns
         self.libraries, (self.load_settings, self.save_settings) = libraries, settings
         self.columns, self.status, self.filters = list(columns), status, dict(filters)
         self.on_select, self.on_open, self.on_change = on_select, on_open, on_change
@@ -111,7 +113,8 @@ class LibraryView:
         ttk.Button(bar, text="Add folder...", command=self.add_folder).pack(side="right", padx=(0, 6))
         ttk.Button(bar, text="Add files...", command=self.add_files).pack(side="right", padx=(0, 6))
 
-        cols = self.columns + [("ed_own", f"{app} Edition", 120), ("ed_other", f"{self.other} Edition", 120)]
+        cols = self.columns + ([("ed_own", f"{app} Edition", 120), ("ed_other", f"{self.other} Edition", 120)]
+                               if self.with_editions else [])
         self.keys = [c[0] for c in cols]
         self.tree = ttk.Treeview(holder, columns=self.keys, selectmode="extended")
         self.tree.heading("#0", text="Movie")
@@ -161,7 +164,7 @@ class LibraryView:
                 self.msgs.put(("note", token, f"The library {root} could not be read: {e}"))
                 names = []
             self.msgs.put(("entries", token, names))
-            if kind == "movie":                     # then which have editions (a second or two on a network drive)
+            if kind == "movie" and self.with_editions:      # then which have editions (a second or two on a network drive)
                 batch = {}
                 for p in names:
                     batch[os.path.normcase(str(p))] = self.finder.movie(p)
@@ -202,7 +205,7 @@ class LibraryView:
     def recheck(self, force=False):
         """Look for every edition again, in the background, and change the rows in place (the list is not filled
         again, so what is picked and opened stays). force=False: at most every 15 seconds."""
-        if self.checking or (not force and time.time() - self.rechecked < 15):
+        if not self.with_editions or self.checking or (not force and time.time() - self.rechecked < 15):
             return
         self.checking, self.rechecked = True, time.time()
         finder, token = editions.Finder(self.libraries() or {}), self.loading
@@ -244,7 +247,7 @@ class LibraryView:
     def row_values(self, kind, path):
         """{column: value} for a row: the program's columns, then the editions."""
         vals = dict(self.status(kind, path) or {}) if kind in ("movie", "episode", "file") else {}
-        if kind in ("movie", "episode", "file"):
+        if kind in ("movie", "episode", "file") and self.with_editions:
             found = self.editions_of(kind, path)
             vals["ed_own"] = day(found, self.app) if found is not None else "..."
             vals["ed_other"] = day(found, self.other) if found is not None else "..."
@@ -372,6 +375,7 @@ class LibraryView:
 
     def refresh(self, movie, editions_too=True):
         """Show a movie's status again after a job (editions_too: look for its editions again)."""
+        editions_too = editions_too and self.with_editions
         if editions_too:
             self.finder = editions.Finder(self.finder.libs)     # every folder listed afresh
             for k in (os.path.normcase(str(movie)), os.path.normcase(str(Path(movie).parent))):
