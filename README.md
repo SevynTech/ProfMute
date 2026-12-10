@@ -4,7 +4,7 @@
 
 **ProfMute was coded 100% by AI. I did not write any of the code myself.**
 
-ProfMute makes a **ProfMute Edition** of a movie: a copy with the profanity muted. It listens to
+ProfMute makes a **ProfMute Edition** of a movie: a copy with the profanity muted or replaced. It listens to
 the audio with [Whisper](https://github.com/openai/whisper) speech recognition, finds the words on
 your word list, and silences just those moments, or says a clean word in their place in the actor's
 own voice. The picture is not re-encoded, and your original file is never changed.
@@ -12,7 +12,11 @@ own voice. The picture is not re-encoded, and your original file is never change
 It also writes a copy of the subtitles with the same words removed, and a log of every word it
 muted so you can check its work.
 
-Everything runs on your own PC. Nothing about your movies is sent anywhere.
+Which words count is up to you: the word list is a plain text file you can change (see
+[Word list](#word-list)), and every word ProfMute is unsure about can be put to you to hear and decide.
+
+Everything runs on your own PC. Nothing about your movies is sent anywhere (the only thing ProfMute
+ever contacts is your own Plex server, if you choose to set one; see [Plex server](#plex-server)).
 
 ## Its sister program: FamilyCut
 
@@ -26,6 +30,9 @@ editions have both.
 The two programs look and work the same, use the same Plex libraries, and show each other's work:
 every movie in ProfMute's list shows whether it has a ProfMute Edition, a FamilyCut Edition, or
 both. FamilyCut's installer installs ProfMute too; ProfMute on its own never needs FamilyCut.
+
+When FamilyCut finds no scene you want to cut but you still want the swearing gone, it has ProfMute
+make a ProfMute Edition of that movie, so the name always says what was done to it.
 
 ## What you need
 
@@ -161,25 +168,42 @@ TV Shows\1883\Season 1\1883 S01E01 1883.mkv
   named after it).
 - **An episode** goes into its show's folder and season folder. When the original has no season
   folder, one is made from the episode number (`Season 2`).
-- **The `{edition-ProfMute}` tag** makes Plex list the ProfMute Edition of a movie or show as an
-  edition with its own watch progress, instead of a second copy that shows up twice in Continue
-  Watching. Plex keeps editions for whole shows, not single episodes, so for TV the tag is on the
-  show's folder. TV show editions are new in Plex (2026); Plex says they need Plex Pass and Plex
-  Media Server 1.43.3 or newer.
+- **The `{edition-ProfMute}` tag** is Plex's edition tag. In a library of its own, the ProfMute
+  Edition shows up as the movie with "ProfMute" as its edition; kept in the same library as the
+  original, Plex lists the two together as editions of one movie, each with its own watch progress,
+  instead of a second copy that shows up twice in Continue Watching. Plex keeps editions for whole
+  shows, not single episodes, so for TV the tag is on the show's folder. TV show editions are new in
+  Plex (2026); Plex says they need Plex Pass and Plex Media Server 1.43.3 or newer.
 - **An editions library left empty:** those ProfMute Editions go next to their originals. An
   episode then goes in a `Show {edition-ProfMute}` folder next to the show's own folder.
 - Editions (ProfMute's and FamilyCut's) are never listed as movies to clean.
-- **Plex server (optional):** Plex often doesn't notice new files on a network drive until its next
-  full scan. Fill in your server's address (like `192.168.1.20`; Plex's usual port 32400 is added,
-  or give your own after a colon: `192.168.1.20:32401`) and a token, press **Test**, and after each
-  ProfMute Edition, ProfMute asks Plex to scan just that edition's folder, so it shows up within
-  seconds. To find your token: in Plex Web pick any movie, choose **...** > **Get Info** > **View
-  XML**, and copy the text after `X-Plex-Token=` at the end of the page's address. ProfMute matches
-  its folders to the server's by name, so it doesn't matter where the drive is mounted on either
-  side. Only your own server is contacted, and the token is never written to the log.
+
+**Deleting editions.** You can delete editions whenever you like, one or all of them, for example to
+start fresh. ProfMute looks for them again when you switch back to its window (or press F5), so the
+edition columns show what is really there, and "Skip movies that already have a ProfMute Edition"
+only skips the ones that still exist.
 
 Jellyfin and Emby users: point the output folder at a library folder and the ProfMute Editions show
 up after its next scan.
+
+### Plex server
+
+Optional. Plex often does not notice new files on a network drive until its next full library scan,
+which can be hours away. In **Settings... > Where files go > Plex libraries...**, give ProfMute your
+server's address and token and press **Test**: after each new ProfMute Edition, ProfMute asks your
+server to scan just that edition's folder, so it shows up within seconds. ProfMute matches its
+folders to the server's by name, so it doesn't matter where the drive is mounted on either side.
+
+**Why a token?** Plex does not let any program ask your server for anything without one: the token
+is Plex's password for apps, and it proves the request comes from you. ProfMute uses it only to ask
+your own server to scan a folder. It is never sent anywhere else (not even to plex.tv), never written
+to the log, and kept only in ProfMute's settings on your PC. Leave the address and token empty and
+everything else works the same.
+
+To find your token: in Plex Web, pick any movie, choose **...** > **Get Info** > **View XML**, and
+copy the text after `X-Plex-Token=` at the end of the page's address. The address is your server's,
+like `192.168.1.20` (Plex's usual port 32400 is added, or give your own after a colon:
+`192.168.1.20:32401`).
 
 ### Options
 
@@ -490,8 +514,7 @@ the `voice-models` folder the first time it is used. The first line of the file 
 
 - `<movie> {edition-ProfMute}.mkv`: the copy with the words muted. Video and other tracks are
   copied as they are; only the cleaned audio track is re-encoded (AAC). The `{edition-ProfMute}`
-  tag makes Plex list the ProfMute Edition as an edition of the movie, with its own watch progress, instead
-  of a second copy of it that shows up twice in Continue Watching. A movie that already has an
+  tag is Plex's edition tag (see [Plex libraries](#plex-libraries)). A movie that already has an
   edition keeps it: `{edition-Extended}` becomes `{edition-Extended ProfMute}`. An episode keeps its
   own name and goes in `<show> {edition-ProfMute}\Season N\` (see [Plex libraries](#plex-libraries)
   for where); only an episode with no show folder to go in, or a run writing everything into one

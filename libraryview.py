@@ -11,7 +11,8 @@ the Plex library folders (no Plex server is asked): each folder in the movie lib
 library a show with its seasons and episodes. Movies from elsewhere are added with Add files... / Add folder... and
 are kept at the top of the list (in the program's settings: "extra_files", "extra_folders"). After the program's own
 columns come "<program> Edition" and "<other program> Edition": the date each edition was made, found by
-editions.Finder in the background.
+editions.Finder in the background, and looked for again (recheck) on F5 and whenever the window is switched back to,
+so an edition deleted, or made by the other program, shows without starting again.
 
 A row's kind: movie (a folder in the movie library), show, season, episode, file (a movie or episode added by
 itself), folder (an added folder, or a folder inside one).
@@ -87,6 +88,7 @@ class LibraryView:
         self.finder = editions.Finder({})
         self.msgs = queue.Queue()
         self.loading = 0                # which load the background answers belong to
+        self.checking, self.rechecked = False, time.time()
 
         bar = ttk.Frame(top)
         bar.pack(fill="x")
@@ -127,6 +129,9 @@ class LibraryView:
         self.tree.bind("<Control-a>", self.pick_all)
         self.tree.bind("<Control-A>", self.pick_all)
         self.tree.bind("<Delete>", lambda e: self.remove_added())
+        window = self.tree.winfo_toplevel()
+        window.bind("<F5>", lambda e: self.recheck(force=True), add="+")
+        window.bind("<FocusIn>", lambda e: e.widget is window and self.recheck(), add="+")
         self.tree.after(200, self.poll)
 
     # ------------------------------------------------------------------ reading the library
@@ -182,9 +187,8 @@ class LibraryView:
                     self.fill()
                 elif kind == "found":
                     self.found.update(data)
-                    for item, row in self.rows.items():
-                        k = os.path.normcase(str(row["path"]))
-                        if row["kind"] == "movie" and k in data:
+                    for item, row in list(self.rows.items()):
+                        if os.path.normcase(str(row["path"])) in data:
                             self.show(item)
                     if self.only.get() in self.filters and self.filters[self.only.get()] and \
                             "Edition" in self.only.get():
@@ -195,13 +199,38 @@ class LibraryView:
             pass
         self.tree.after(200, self.poll)
 
+    def recheck(self, force=False):
+        """Look for every edition again, in the background, and change the rows in place (the list is not filled
+        again, so what is picked and opened stays). force=False: at most every 15 seconds."""
+        if self.checking or (not force and time.time() - self.rechecked < 15):
+            return
+        self.checking, self.rechecked = True, time.time()
+        finder, token = editions.Finder(self.libraries() or {}), self.loading
+        movies = list(self.entries) if self.kind() == "movie" else []
+        files = [(r["kind"], r["path"]) for r in self.rows.values() if r["kind"] in ("episode", "file")]
+        files += [("movie", r["path"]) for r in self.rows.values() if r["kind"] == "movie" and r["path"] not in movies]
+
+        def work():
+            try:
+                data = {os.path.normcase(str(p)): finder.movie(p) for p in movies}
+                for kind, p in files:
+                    data[os.path.normcase(str(p))] = (
+                        finder.movie(p) if kind == "movie" else
+                        finder.episode(p) if kind == "episode" or self.looks_like_episode(p) else
+                        finder.movie(p.parent, p.stem))
+                self.finder = finder
+                self.msgs.put(("found", token, data))
+            finally:
+                self.checking = False
+        threading.Thread(target=work, daemon=True).start()
+
     def editions_of(self, kind, path):
         k = os.path.normcase(str(path))
         if k not in self.found:
             if kind == "movie":
                 return None                         # still being looked up
             self.found[k] = (self.finder.episode(path) if kind == "episode" or self.looks_like_episode(path)
-                             else self.finder.movie(Path(path).parent))
+                             else self.finder.movie(Path(path).parent, Path(path).stem))
         return self.found[k]
 
     def looks_like_episode(self, path):

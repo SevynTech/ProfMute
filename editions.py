@@ -115,27 +115,31 @@ class Finder:
 
     @staticmethod
     def _pick(found, entries, stem=None):
+        """The editions among a folder's files (stem: only those of the video with this name, "<stem> {edition-X}" or
+        ProfMute's old "<stem>.clean")."""
         for name, p, t in entries:
             if p.suffix.lower() not in VIDEO:
                 continue
-            if stem is not None and not name.lower().startswith(stem.lower()):
+            if stem is not None and not (name.lower().startswith(stem.lower()) and
+                                         name[len(stem):].lstrip().lower().startswith(("{edition", ".clean"))):
                 continue
             for e in tags(name):
                 if e not in found or t > found[e][1]:
                     found[e] = (p, t)
         return found
 
-    def movie(self, folder):
+    def movie(self, folder, stem=None):
         """The editions of the movie in this folder: next to it, and in the movie editions library (in the folder of
-        the same name, or the same folders below the movie library). -> {edition: (path, mtime)}"""
+        the same name, or the same folders below the movie library). stem: the movie file's name, for a folder that
+        holds other movies too (a file added by itself). -> {edition: (path, mtime)}"""
         folder = Path(folder)
-        found = self._pick({}, self.files(folder))
+        found = self._pick({}, self.files(folder), stem)
         clean, movies = self.libs.get("clean_movies"), self.libs.get("movies")
         if clean:
             below = parts(folder, movies) if movies and inside(folder, movies) else [folder.name]
             if below:
-                self._pick(found, self.files(Path(clean).joinpath(*below)))
-            for e, hit in self.by_title().get(_title(folder.name), {}).items():   # a folder renamed or mistyped
+                self._pick(found, self.files(Path(clean).joinpath(*below)), stem)
+            for e, hit in self.by_title().get(_title(stem or folder.name), {}).items():   # a folder renamed or mistyped
                 found.setdefault(e, hit)
         return found
 
