@@ -1,5 +1,6 @@
 """Build what gets shared:  dist\\ProfMute\\ (the program folder), dist\\ProfMute-<version>.zip (that
-folder zipped) and dist\\ProfMute-Setup-<version>.exe (an installer for it; needs Inno Setup 6).
+folder zipped) and dist\\ProfMute-Setup-<version>.exe (an installer for it, with SubSync's installer inside; needs
+Inno Setup 6 and SubSync's own build: in SubSync's folder, uv run python build_dist.py).
 
 Usage (from the project folder):  uv run python build_dist.py
 
@@ -7,7 +8,7 @@ Only the files listed below go in. Nothing personal can ride along: no movies, l
 Python environment, and the build stops if your Windows user folder (or any word listed in an
 optional .private-terms.txt, one per line) shows up anywhere in the package.
 """
-import os, shutil, subprocess, sys, zipfile
+import os, re, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
 import profmute
@@ -15,6 +16,7 @@ import profmute
 HERE = Path(__file__).resolve().parent
 DIST = HERE / "dist"
 APP = DIST / "ProfMute"
+SUBSYNC_DIST = HERE.parent / "SubSync" / "dist"
 CSC = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
 
 COPY = ["profmute.py", "profmute_gui.py", "plexscan.py", "editions.py", "libraryview.py", "notify.py", "profmute.ico",
@@ -38,7 +40,20 @@ def build_launcher():
                     "/r:System.Windows.Forms.dll", "/out:ProfMute.exe", r"launcher\ProfMute.cs"], cwd=HERE, check=True)
 
 
-def build_installer():
+def subsync_setup():
+    """The newest SubSync installer built in SubSync's dist folder: (version, path)."""
+    found = []
+    for p in SUBSYNC_DIST.glob("SubSync-Setup-*.exe"):
+        m = re.match(r"SubSync-Setup-([\d.]+)\.exe$", p.name)
+        if m:
+            found.append((tuple(int(x) for x in m.group(1).split(".")), p))
+    if not found:
+        sys.exit(f"No SubSync installer in {SUBSYNC_DIST}: build SubSync first (uv run python build_dist.py in its "
+                 "folder).")
+    return sorted(found)[-1]
+
+
+def build_installer(ss_version, ss_setup):
     """dist\\ProfMute-Setup-<version>.exe, made by Inno Setup from the files in dist\\ProfMute."""
     places = [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
               Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"), Path(r"C:\Program Files\Inno Setup 6\ISCC.exe")]
@@ -46,8 +61,9 @@ def build_installer():
     if not iscc:
         print("  Inno Setup not found, so no installer was built (winget install --id JRSoftware.InnoSetup -e)")
         return None
-    subprocess.run([str(iscc), "/Qp", f"/DAppVersion={profmute.__version__}", str(HERE / "installer" / "ProfMute.iss")],
-                   check=True)
+    subprocess.run([str(iscc), "/Qp", f"/DAppVersion={profmute.__version__}",
+                    f"/DSubSyncVersion={'.'.join(map(str, ss_version))}", f"/DSubSyncSetup={ss_setup}",
+                    str(HERE / "installer" / "ProfMute.iss")], check=True)
     return DIST / f"ProfMute-Setup-{profmute.__version__}.exe"
 
 
@@ -73,6 +89,8 @@ def leaks(folder):
 
 def main():
     print("Building ProfMute", profmute.__version__)
+    ss_version, ss_setup = subsync_setup()
+    print(f"  with SubSync {'.'.join(map(str, ss_version))}: {ss_setup.name}")
     build_launcher()
     if APP.exists():
         shutil.rmtree(APP)
@@ -101,7 +119,7 @@ def main():
     total = sum(p.stat().st_size for p in APP.rglob("*") if p.is_file())
     print(f"  {APP}  ({total / 1e6:.0f} MB, {sum(1 for p in APP.rglob('*') if p.is_file())} files)")
     print(f"  {archive}  ({archive.stat().st_size / 1e6:.0f} MB)")
-    installer = build_installer()
+    installer = build_installer(ss_version, ss_setup)
     if installer:
         data = installer.read_bytes().lower()
         found = [t for t in private_terms() if t.lower().encode() in data or t.lower().encode("utf-16-le") in data]

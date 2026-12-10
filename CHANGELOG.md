@@ -4,6 +4,14 @@
 
 ### Added
 
+- **SubSync comes with ProfMute.** SubSync, the suite's new subtitle syncer, fixes a subtitle file
+  that is early, late, or made for another cut of the movie. Right after Whisper has listened,
+  ProfMute hands it the words Whisper heard (nothing is listened to twice), so the double-check lines
+  up line by line and the clean subtitles come out in step. **Put the subtitles in step first
+  (SubSync)** in Settings, on to start with; only for a subtitle file next to the movie, and not for
+  FamilyCut's runs (FamilyCut puts the subtitles in step when it scans). The installer installs
+  SubSync when it is missing, and the uninstaller offers to remove it if ProfMute installed it.
+
 - **A new main window: your movies and TV shows.** ProfMute now opens on a list of your Plex movie
   and TV libraries (set in **Plex libraries...**), the same list FamilyCut has: **Movies** or **TV
   shows**, **Find**, and **Show** to see only the movies with or without a ProfMute Edition, or with

@@ -147,6 +147,12 @@ DIALOGUE_TIP = ("For movies with surround sound (5.1, 7.1 and similar), where th
                 "Off: every channel is silenced, so music and effects drop out with the word too.\n\n"
                 "Stereo movies have no separate dialogue channel, so all of their sound is changed. If you can still "
                 "faintly hear a word in some movie, its mix puts some dialogue in the other speakers too: turn this off.")
+SUBSYNC_TIP = ("On: when the subtitle file is out of step with the movie (late, early, or made for another cut of it, "
+               "like an extended edition), SubSync fixes the file first, by the words Whisper has just heard, so "
+               "nothing is listened to twice. The double-check then lines up line by line, and the clean subtitles "
+               "come out in step too. Whether SubSync keeps the original is set in SubSync's window.\n\n"
+               "Only for a subtitle file next to the movie (not a track inside it). Not used for FamilyCut: it puts "
+               "the subtitles in step when it scans.")
 FRONT_TIP = ("Some surround mixes put a little of the dialogue in the front left and right speakers too, so a "
              "word silenced in the centre channel can still be faintly heard.\n\n"
              "On: for every word, ProfMute also listens to the front left and right speakers on their own. Where "
@@ -954,6 +960,8 @@ class App(ttk.Frame):
         self.front_check = tk.BooleanVar(value=bool(settings.get("front_check", True)))
         self.separate = tk.BooleanVar(value=bool(settings.get("separate", True)))
         self.speak = tk.BooleanVar(value=bool(settings.get("speak", False)))
+        self.have_subsync = profmute.find_subsync() is not None
+        self.subsync = tk.BooleanVar(value=bool(settings.get("subsync", True)) and self.have_subsync)
         self.dry = tk.BooleanVar()
         self.dark = tk.BooleanVar(value=saved_dark())
         self.pad_before = tk.StringVar(value=f"{profmute.PAD_BEFORE:.2f}")
@@ -1176,6 +1184,9 @@ class App(ttk.Frame):
              remember("front_check", self.front_check), FRONT_TIP),
             (1, 1, "Remove only the voice with AI (keeps music)", self.separate, self.separate_changed, SEPARATE_TIP),
             (2, 1, "Speak a clean word in the actor's voice (AI)", self.speak, remember("speak", self.speak), SPEAK_TIP),
+            (3, 0, "Put the subtitles in step first (SubSync)", self.subsync, remember("subsync", self.subsync),
+             SUBSYNC_TIP if self.have_subsync else
+             "SubSync was not found. It comes with ProfMute: run ProfMute's installer again to put it back."),
         ]
         for r, c, text, var, command, tip in options:
             box = ttk.Checkbutton(boxes, text=text, variable=var, command=command)
@@ -1185,6 +1196,11 @@ class App(ttk.Frame):
                 if not self.separate.get():   # speaking needs the voice removal
                     box.configure(state="disabled")
             Tooltip(box, tip)
+            if var is self.subsync:
+                self.fixed_for_familycut.append(box)
+                if not self.have_subsync:
+                    box.configure(state="disabled")
+                    continue                  # (not in self.inputs: those are turned back on after a run)
             self.inputs.append(box)
 
         # --- where files go: the Plex libraries, an output folder instead, the logs, and the look
@@ -1853,7 +1869,8 @@ class App(ttk.Frame):
                ([] if self.fade.get() else ["--no-fade"]) + ([] if self.dialogue_only.get() else ["--all-channels"]) + \
                ([] if self.front_check.get() else ["--no-front-check"]) + \
                (["--voice-model", self.voice_model()] if self.separate.get() and self.voice_model() else ["--no-separate"]) + \
-               (["--speak"] if self.speak.get() and self.separate.get() else [])
+               (["--speak"] if self.speak.get() and self.separate.get() else []) + \
+               (["--subsync"] if self.subsync.get() and self.have_subsync and not self.fc else [])
 
     def command(self, movie):
         return [self.python(), "-u", str(SCRIPT), str(movie)]

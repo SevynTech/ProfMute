@@ -1,11 +1,21 @@
 ; ProfMute installer (Inno Setup 6). Built by build_dist.py from the files in dist\ProfMute:
-;   ISCC /DAppVersion=<version> installer\ProfMute.iss
+;   ISCC /DAppVersion=<version> /DSubSyncVersion=<version> /DSubSyncSetup=<path> installer\ProfMute.iss
 ;
 ; It installs for the current user only, without administrator rights, because ProfMute writes
 ; next to its own exe: the Python environment, the logs, the settings and the editable lists.
+;
+; SubSync (which puts subtitles in step with their movie) comes with it: its own installer is inside this one and
+; runs silently when SubSync is missing or older than the version inside. It stays a program of its own, with its
+; own Start menu entry. When ProfMute installed it, ProfMute's uninstaller offers to remove it too (unticked).
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
+#endif
+#ifndef SubSyncVersion
+  #define SubSyncVersion "0.0.0"
+#endif
+#ifndef SubSyncSetup
+  #define SubSyncSetup "..\..\SubSync\dist\SubSync-Setup-" + SubSyncVersion + ".exe"
 #endif
 
 [Setup]
@@ -35,7 +45,7 @@ VersionInfoVersion={#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-; the libraries downloaded at the end of the installation
+; the libraries downloaded at the end of the installation (SubSync's, about 1.7 GB, counted by its installer)
 ExtraDiskSpaceRequired=2500000000
 
 [Tasks]
@@ -48,6 +58,7 @@ Source: "..\dist\ProfMute\*"; DestDir: "{app}"; Excludes: "words.txt,models.txt,
 Source: "..\dist\ProfMute\words.txt"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "..\dist\ProfMute\models.txt"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "..\dist\ProfMute\voice-models.txt"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#SubSyncSetup}"; DestDir: "{tmp}"; DestName: "SubSync-Setup.exe"; Flags: deleteafterinstall; Check: SubSyncNeeded
 
 [Icons]
 Name: "{autoprograms}\ProfMute"; Filename: "{app}\ProfMute.exe"; WorkingDir: "{app}"
@@ -59,9 +70,55 @@ Type: files; Name: "{app}\.venv\profmute-ready"
 
 [Run]
 Filename: "{app}\ProfMute.exe"; Parameters: "--setup"; StatusMsg: "Downloading Python and the speech recognition and voice removal libraries, about 4.7 GB..."; Flags: waituntilterminated; BeforeInstall: Downloading(True); AfterInstall: Downloading(False)
+Filename: "{tmp}\SubSync-Setup.exe"; Parameters: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"; StatusMsg: "Installing SubSync {#SubSyncVersion}, which puts subtitles in step with their movie. It downloads about 1.5 GB of libraries, which takes a few minutes..."; Flags: waituntilterminated; Check: SubSyncNeeded; BeforeInstall: Downloading(True); AfterInstall: SubSyncInstalled
 Filename: "{app}\ProfMute.exe"; Description: "Open ProfMute now"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  SubSyncKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{DC677040-BD60-4974-AA40-88BB3B43C18D}_is1';
+  OwnKey = 'Software\SevynTech\ProfMute';
+
+var
+  SubSyncBefore: String;       // the SubSync version installed before this installer ran ('' = none)
+  RemoveSubSync: Boolean;
+
+function SubSyncVersionNow(): String;
+begin
+  if not RegQueryStringValue(HKCU, SubSyncKey, 'DisplayVersion', Result) then
+    Result := '';
+end;
+
+// "1.7.0" < "1.8.0": compared part by part, as numbers
+function OlderThan(A, B: String): Boolean;
+var
+  X, Y: Integer;
+  PA, PB: String;
+begin
+  Result := False;
+  while (A <> '') or (B <> '') do
+  begin
+    X := Pos('.', A); if X = 0 then begin PA := A; A := ''; end else begin PA := Copy(A, 1, X - 1); Delete(A, 1, X); end;
+    Y := Pos('.', B); if Y = 0 then begin PB := B; B := ''; end else begin PB := Copy(B, 1, Y - 1); Delete(B, 1, Y); end;
+    if StrToIntDef(PA, 0) < StrToIntDef(PB, 0) then begin Result := True; Exit; end;
+    if StrToIntDef(PA, 0) > StrToIntDef(PB, 0) then Exit;
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  SubSyncBefore := SubSyncVersionNow();
+  Result := True;
+end;
+
+// asked when it is needed, not once at the start: FamilyCut's installer may have just put it in
+function SubSyncNeeded(): Boolean;
+var
+  Now: String;
+begin
+  Now := SubSyncVersionNow();
+  Result := (Now = '') or OlderThan(Now, '{#SubSyncVersion}');
+end;
+
 // The download can take minutes and reports no percentage: keep the bar moving so it does not look stuck.
 procedure Downloading(Busy: Boolean);
 begin
@@ -71,18 +128,29 @@ begin
     WizardForm.ProgressGauge.Style := npbstNormal;
 end;
 
+// SubSync was not on this PC before: ProfMute installed it, so ProfMute's uninstaller may offer to remove it.
+procedure SubSyncInstalled();
+begin
+  Downloading(False);
+  if (SubSyncBefore = '') and (SubSyncVersionNow() <> '') then
+    RegWriteStringValue(HKCU, OwnKey, 'InstalledSubSync', '1');
+end;
+
 // Uninstalling: by default the word list, model lists, settings and logs stay, for a later install.
 // "Remove everything" (unticked unless chosen) takes those too, and the Whisper models ProfMute downloaded into
 // the user's Hugging Face folder (%USERPROFILE%\.cache\huggingface\hub\models--Systran--faster-whisper-*).
 // Asked right after Windows' own "Are you sure you want to remove ProfMute?", before anything is removed.
-function AskRemoveEverything(): Boolean;
+function AskRemoveEverything(OfferSubSync: Boolean): Boolean;
 var
   Form: TSetupForm;
-  Intro, Note: TNewStaticText;
-  Box: TNewCheckBox;
+  Intro, Note, Note2: TNewStaticText;
+  Box, Box2: TNewCheckBox;
   OkButton: TNewButton;
+  H: Integer;
 begin
-  Form := CreateCustomForm(ScaleX(460), ScaleY(190), False, True);
+  H := 190;
+  if OfferSubSync then H := 270;
+  Form := CreateCustomForm(ScaleX(460), ScaleY(H), False, True);
   try
     Form.Caption := 'Uninstall ProfMute';
     Intro := TNewStaticText.Create(Form);
@@ -105,6 +173,21 @@ begin
     Note.Caption := 'Also your word list, settings and the logs in ProfMute''s folder, and the Whisper speech '
       + 'models it downloaded (about 3 GB, in your user folder). Your ProfMute Editions and clean subtitles are never '
       + 'removed.';
+    Box2 := TNewCheckBox.Create(Form);
+    if OfferSubSync then
+    begin
+      Box2.Parent := Form;
+      Box2.SetBounds(ScaleX(16), ScaleY(150), Form.ClientWidth - ScaleX(32), ScaleY(20));
+      Box2.Caption := 'Also remove SubSync';
+      Box2.Checked := False;
+      Note2 := TNewStaticText.Create(Form);
+      Note2.Parent := Form;
+      Note2.AutoSize := False;
+      Note2.WordWrap := True;
+      Note2.SetBounds(ScaleX(34), ScaleY(172), Form.ClientWidth - ScaleX(50), ScaleY(44));
+      Note2.Caption := 'ProfMute installed SubSync, which also works on its own (FamilyCut uses it too). Leave '
+        + 'this unticked to keep using it.';
+    end;
     OkButton := TNewButton.Create(Form);
     OkButton.Parent := Form;
     OkButton.Caption := 'Continue';
@@ -115,6 +198,7 @@ begin
     Form.ActiveControl := OkButton;
     Form.ShowModal();
     Result := Box.Checked;
+    RemoveSubSync := OfferSubSync and Box2.Checked;
   finally
     Form.Free();
   end;
@@ -126,11 +210,23 @@ var
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   FindRec: TFindRec;
-  Hub: String;
+  Hub, Mark, Uninstaller: String;
+  Code: Integer;
 begin
   if CurUninstallStep = usUninstall then
-    RemoveEverything := not UninstallSilent and AskRemoveEverything();
-  if (CurUninstallStep <> usPostUninstall) or not RemoveEverything then
+  begin
+    RemoveSubSync := False;
+    RemoveEverything := not UninstallSilent and
+      AskRemoveEverything(RegQueryStringValue(HKCU, OwnKey, 'InstalledSubSync', Mark) and (Mark = '1')
+                          and (SubSyncVersionNow() <> ''));
+  end;
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+  if RemoveSubSync and RegQueryStringValue(HKCU, SubSyncKey, 'UninstallString', Uninstaller) then
+    Exec(RemoveQuotes(Uninstaller), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if RemoveSubSync or (SubSyncVersionNow() = '') then
+    RegDeleteKeyIncludingSubkeys(HKCU, OwnKey);
+  if not RemoveEverything then
     Exit;
   DelTree(ExpandConstant('{app}'), True, True, True);
   Hub := ExpandConstant('{%USERPROFILE}') + '\.cache\huggingface\hub\';

@@ -1078,6 +1078,44 @@ def find_subtitle(src, tmp):
     return p, f"subtitle track {k} inside the file"
 
 
+def find_subsync():
+    """SubSync (it puts subtitles in step with their movie; it comes with ProfMute): (its Python, subsync.py), from
+    SUBSYNC_DIR, where its installer puts it, or its project folder (development). None when it is not there."""
+    for d in (os.environ.get("SUBSYNC_DIR"), Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "SubSync",
+              r"C:\Projects\SubSync"):
+        if not d or not (Path(d) / "subsync.py").exists():
+            continue
+        for py in (Path(d) / ".venv" / "Scripts" / "python.exe", Path(d) / ".venv" / "bin" / "python"):
+            if py.exists():
+                return py, Path(d) / "subsync.py"
+    return None
+
+
+def subsync(src, srt, words):
+    """SubSync puts the subtitle file in step with the movie by the words Whisper has just heard (no second listen),
+    so the double-check lines up line by line, also for subtitles made for another cut of the movie. SubSync's own
+    setting decides whether the original is kept. -> (what it said, or None when it is not on this PC; True when it
+    rewrote the file)"""
+    found = find_subsync()
+    if not found:
+        return None, False
+    py, script = found
+    with tempfile.TemporaryDirectory() as tmp:
+        heard, out = Path(tmp) / "heard.json", Path(tmp) / "result.json"
+        heard.write_text(json.dumps([[round(w[0], 3), round(w[1], 3), w[2]] for w in words]), encoding="utf-8")
+        r = subprocess.run([str(py), "-u", str(script), str(src), "--srt", str(srt), "--method", "thorough",
+                            "--heard", str(heard), "--keep-as-set", "--json", str(out)], cwd=str(script.parent),
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            res = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            res = {"error": f"it stopped with code {r.returncode}"}
+    if res.get("error"):
+        return f"could not check them ({res['error']}); they are used as they are", False
+    return res["text"], bool(res.get("written"))
+
+
 def parse_srt(path):
     """-> cues = [(start, end, text), ...]; text keeps its line breaks"""
     text = read_text(path)
@@ -1836,12 +1874,14 @@ def analyse(a, src, out, out_srt, model_name, rules, later, clips):
     pending (conflict questions), questions (unresolved-word questions), out_srt, model."""
     print("1/4 Extracting audio...")
     samples = load_audio(src, a.audio_index)
-    cues, srt_name, usable_cues = [], None, []
+    cues, srt_name, usable_cues, own_srt = [], None, [], None
     with tempfile.TemporaryDirectory() as tmp:
         if not a.no_srt:
             srt, srt_name = (Path(a.srt), a.srt) if a.srt else find_subtitle(src, tmp)
             if srt:
                 cues = parse_srt(srt)
+                if Path(tmp) not in srt.parents:        # a subtitle file of its own (not a track inside the movie)
+                    own_srt = srt
                 if out_srt.resolve() == srt.resolve():  # never write over the subtitle file we read
                     if a.out_srt:
                         sys.exit("the clean subtitle file is the subtitle file being read; pick a different name")
@@ -1854,6 +1894,13 @@ def analyse(a, src, out, out_srt, model_name, rules, later, clips):
     hits = find_hits(words)
 
     notes, unresolved, backed = [f"Word list: {rules.source} ({rules.summary}). Model: {model_name}."], [], None
+    if a.subsync and own_srt and cues:
+        said, fixed = subsync(src, own_srt, words)
+        if said is not None:
+            print(f"    SubSync: {said}" + (" The subtitle file was put in step." if fixed else ""))
+            notes.append(f"SubSync: {said}" + (" The subtitle file was put in step." if fixed else ""))
+        if fixed:
+            cues = parse_srt(own_srt)
     if not cues:
         print("3/4 No subtitles found, skipping the double-check.")
         notes.append("Subtitles: none found, Whisper only.")
@@ -1959,6 +2006,9 @@ def main():
     ap.add_argument("--audio-index", type=int, default=0, help="which audio stream to clean (0 = first)")
     ap.add_argument("--srt", help="subtitle file to double-check against (default: auto-detect)")
     ap.add_argument("--no-srt", action="store_true", help="skip the subtitle double-check")
+    ap.add_argument("--subsync", action="store_true",
+                    help="have SubSync (when it is on this PC) put the subtitle file in step with the movie first, by "
+                         "the words Whisper heard")
     ap.add_argument("--words", help="word list file (default: words.txt next to this program)")
     ap.add_argument("--out", help="where to write the ProfMute Edition (default: \"<name> {edition-ProfMute}.mkv\", so Plex "
                                      "lists it as an edition of its own, in the movie editions library set in the window, "

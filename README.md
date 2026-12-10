@@ -37,6 +37,21 @@ both. FamilyCut's installer installs ProfMute too; ProfMute on its own never nee
 When FamilyCut finds no scene you want to cut but you still want the swearing gone, it has ProfMute
 make a ProfMute Edition of that movie, so the name always says what was done to it.
 
+## Another sister: SubSync
+
+[SubSync](https://github.com/SevynTech/SubSync) puts a subtitle file back in step with its movie:
+subtitles that are early or late, made for another speed of the movie, or made for another cut of it
+(an extended edition, a director's cut). It comes with ProfMute and is also a program of its own.
+
+ProfMute uses it right after Whisper has listened to a movie: when the subtitle file next to the
+movie is out of step, SubSync fixes the file using the words Whisper just heard, so nothing is
+listened to twice. The double-check below then lines up line by line, even for subtitles from
+another cut, where a single shift could never fit, and the clean subtitles come out in step too.
+**Put the subtitles in step first (SubSync)** in **Settings...** turns it off; it is on to start
+with. SubSync changes the subtitle file itself; whether it keeps the original as
+`Movie.en.srt.original` is set in SubSync's own window (off to start with). Subtitles taken from
+inside the movie file are not changed.
+
 ## What you need
 
 - Windows 10 or 11, 64-bit.
@@ -58,7 +73,8 @@ Both downloads are on the [latest release](https://github.com/SevynTech/ProfMute
 **With the installer (easiest).** Download the `ProfMute-Setup` exe and run it. It installs for
 your Windows account only, so it needs no administrator rights. Its last step downloads Python and
 the speech recognition and voice removal libraries (about 4.7 GB), which takes a few minutes.
-ProfMute is then in the Start menu. To remove it, use Windows Settings > Apps > Installed apps.
+If SubSync is not on your PC yet, the installer installs it too (about 1.5 GB more). ProfMute and
+SubSync are then in the Start menu. To remove it, use Windows Settings > Apps > Installed apps.
 
 **From the zip (nothing is installed).** Download the `ProfMute` zip, unzip the `ProfMute`
 folder somewhere you can write to, such as `Documents` (not `Program Files`), and double-click
@@ -77,6 +93,8 @@ Whisper speech models stay too: they are stored in `%USERPROFILE%\.cache\hugging
 To take it all, tick **Remove everything** in the window that appears while uninstalling (it is
 unticked unless you tick it): that also removes the word list, model lists, settings and logs, and
 the Whisper models ProfMute downloaded. Your ProfMute Editions and clean subtitles are never removed.
+When ProfMute's installer put SubSync on your PC, that window also offers **Also remove SubSync**
+(unticked, so you can keep using it).
 
 ## Using it
 
@@ -267,6 +285,8 @@ The options for each run are on the right of the list. Everything else is in **S
   [How a muted word sounds](#how-a-muted-word-sounds).
 - **Speak a clean word in the actor's voice (AI)**: off by default. See
   [Speaking a clean word](#speaking-a-clean-word).
+- **Put the subtitles in step first (SubSync)**: on by default (greyed out if SubSync is not
+  installed). See [Another sister: SubSync](#another-sister-subsync).
 
 ## How a muted word sounds
 
@@ -444,6 +464,8 @@ Whisper all the time, even where Whisper heard the movie correctly.
 - **If you only have a poor file:** replace it if you can. Otherwise, untick "Ask me about
   conflicts" so three listens decide each one instead of you, or move the `.srt` away and run
   without subtitles: then everything Whisper hears is muted, without the double-check.
+- **Out of step:** a file that is early, late or made for another cut of the
+  movie is put in step by SubSync first (see above). The log says what SubSync did.
 
 Even so, **watch the result before showing it to anyone**. The log tells you where to look.
 
@@ -561,8 +583,8 @@ the `voice-models` folder the first time it is used. The first line of the file 
   output folder, gets `<episode>.clean.mkv`. ProfMute Editions made before 1.6.0 are named
   `<movie>.clean.mkv`; "Skip movies that already have a ProfMute Edition" knows every name and place.
 - `<edition name>.en.srt`: the subtitles with the words deleted (or, with **Speak a clean word**, the
-  spoken word in their place). The lines and their timing are the original file's, shifted only when
-  the whole file runs early or late. Media players and Plex pick it up by its name. **The subtitle tracks inside the clean `.mkv` are copies of the originals and still
+  spoken word in their place). The lines and their timing are the original file's (after SubSync, if
+  it put them in step), shifted only when the whole file runs early or late. Media players and Plex pick it up by its name. **The subtitle tracks inside the clean `.mkv` are copies of the originals and still
   contain the words**, so select the `.srt` when watching.
 - `<movie>.profmute.txt`, next to the ProfMute Edition unless you chose the log folder: every muted
   spot with its time and length, how conflicts were settled, anything `UNRESOLVED`, and the
