@@ -21,10 +21,11 @@
   library scan (Plex often misses new files on a network drive). Only your own server is contacted,
   and the token is never shown in the log. If Plex can't be reached, the edition is still made.
 - **Works with FamilyCut.** FamilyCut (the scene cutter) can open ProfMute's window for one movie
-  (`profmute_gui.py --familycut <request>`) with every setting as usual. Press Start and ProfMute
-  listens, asks about the words it is not sure of and shows the transcript, with FamilyCut's own
-  word swaps already in it; then, instead of writing a ProfMute Edition, it hands its analysis back
-  to FamilyCut, which writes the sound into its FamilyCut Edition.
+  or several (`profmute_gui.py --familycut <request>`) with every setting as usual. Press Start and
+  ProfMute listens to each, asks about the words it is not sure of (all together) and shows each
+  transcript, with FamilyCut's own word swaps already in it; then, instead of writing a ProfMute
+  Edition, it hands each movie's analysis back to FamilyCut as soon as its transcript is checked, and
+  FamilyCut writes the sound into its FamilyCut Edition.
 - **Add to a run that is going.** While ProfMute is working, the button reads **Add to this run**:
   pick the movie you forgot and press it. It joins the run while the movies are still being listened
   to, or runs right after it once the questions have started.

@@ -26,7 +26,9 @@ ProfMute works on the language. For the rest of a movie there is
 children watch: a local AI points out the scenes and lines you may want to know about first (sex
 scenes and nudity, for example), you decide what happens to each one, and FamilyCut makes a
 **FamilyCut Edition** with your choices applied. It uses ProfMute to clean the language, so its
-editions have both.
+editions have both. FamilyCut can send ProfMute one movie or a whole batch: ProfMute opens with them
+in its queue and works through them in three rounds, as it does on its own (listen to each, then the
+questions together, then each transcript).
 
 The two programs look and work the same, use the same Plex libraries, and show each other's work:
 every movie in ProfMute's list shows whether it has a ProfMute Edition, a FamilyCut Edition, or

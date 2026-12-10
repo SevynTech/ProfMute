@@ -319,6 +319,18 @@ def prune_reviews(days=30):
             pass
 
 
+def load_familycut(path):
+    """FamilyCut's request (App.enter_familycut): {"movies": [...]}; one written for a single movie before batches
+    ({"movie", ...}) becomes a list of one."""
+    req = json.loads(Path(path).read_text(encoding="utf-8"))
+    return req if "movies" in req else {"movies": [req]}
+
+
+def movie_title(m):
+    """A movie of FamilyCut's request, by name."""
+    return m.get("title") or Path(m["movie"]).name
+
+
 def read_review(path):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -889,8 +901,6 @@ class App(ttk.Frame):
         self.fc = familycut      # FamilyCut's request when it opened this window (see enter_familycut), else None
         self.proc = None
         self.q = queue.Queue()   # from the worker threads: text, an exit code, or a ("kind", data) message
-        self.auto_out = ""       # the output paths we filled in ourselves, so we know when to refresh them
-        self.auto_srt = ""
         self.pending_cr = False  # a "\r" arrived: the next text overwrites the current line
         self.linebuf = ""        # script output not yet known to be text or a question
         self.cancelled = False
@@ -928,10 +938,6 @@ class App(ttk.Frame):
                 except OSError:
                     pass
 
-        self.movie = tk.StringVar()     # the one movie FamilyCut sent (enter_familycut), and where its work goes
-        self.srt = tk.StringVar()
-        self.out = tk.StringVar()
-        self.out_srt = tk.StringVar()
         self.log_dir = tk.StringVar(value=str(HERE / "log"))
         self.words = tk.StringVar(value=settings.get("words") if os.path.isfile(settings.get("words") or "") else str(WORDS))
         self.batch_out = tk.StringVar()
@@ -1063,8 +1069,6 @@ class App(ttk.Frame):
 
         self.build_settings(settings, remember)
         self.show_log_box()
-        self.movie.trace_add("write", self.movie_changed)
-        self.out.trace_add("write", self.out_changed)
 
         self.style = ttk.Style(root)
         self.light_theme = self.style.theme_use()
@@ -1286,9 +1290,14 @@ class App(ttk.Frame):
 
     def selection_changed(self):
         if self.fc:
-            self.picked.configure(text=f"For FamilyCut: {self.fc.get('title') or Path(self.fc['movie']).name}")
-            srt = self.path(self.srt)
-            self.subs_note.configure(text="Subtitles: " + (Path(srt).name if srt else "next to the movie, or inside it"))
+            movies = self.fc["movies"]
+            if len(movies) == 1:
+                srt = movies[0].get("srt")
+                self.picked.configure(text=f"For FamilyCut: {movie_title(movies[0])}")
+                self.subs_note.configure(text="Subtitles: " + (Path(srt).name if srt else "next to the movie, or inside it"))
+            else:
+                self.picked.configure(text=f"For FamilyCut: {len(movies)} movies (in the queue list)")
+                self.subs_note.configure(text="Subtitles: the ones FamilyCut read for each movie")
             return
         items = self.tree.selection()
         if not items:
@@ -1394,42 +1403,69 @@ class App(ttk.Frame):
     # ------------------------------------------------------------ opened by FamilyCut
 
     def enter_familycut(self):
-        """FamilyCut (the scene cutter) asked for this movie's language to be cleaned: Start works on that movie
-        (whatever is picked in the list), every setting as usual: listen, the questions, the transcript (always,
-        with FamilyCut's own word swaps already in it), and then, instead of writing a ProfMute Edition, the saved
-        analysis and the command that writes from it go back to FamilyCut, which writes the sound into its
-        FamilyCut Edition.
-        The request (a JSON file): movie, srt, title, review (where the analysis is kept), out and out_srt (where
-        the write goes later), seed (FamilyCut's word swaps: [{"start", "end", "words", "say", "near"}]) and
-        result (where the answer goes; written only when the transcript is done)."""
-        fc = self.fc
+        """FamilyCut (the scene cutter) asked for the language of one movie or several to be cleaned: Start works on
+        those movies (whatever is picked in the list), every setting as usual, in three rounds: listen to each, the
+        questions together, then each transcript (always, with FamilyCut's own word swaps already in it). Instead
+        of a ProfMute Edition, each movie's saved analysis and the command that writes from it go back to
+        FamilyCut as soon as its transcript is checked; FamilyCut writes the sound into its FamilyCut Edition.
+        The request (a JSON file, see load_familycut): {"movies": [{movie, srt, title, review (where the analysis
+        is kept), out and out_srt (where the write goes later), seed (FamilyCut's word swaps: [{"start", "end",
+        "words", "say", "near"}]) and result (where the answer goes)}]}."""
+        movies = self.fc["movies"]
         self.root.title(f"ProfMute {profmute.__version__} - for FamilyCut")
-        self.movie.set(fc["movie"])
-        self.srt.set(fc.get("srt") or "")
-        self.out.set(fc["out"])
-        self.out_srt.set(fc.get("out_srt") or "")
         self.start_btn.configure(text="Start: clean the language for FamilyCut")
         self.review_transcript.set(True)     # (not saved: ProfMute on its own keeps the user's choice)
         self.dry.set(False)
         self.familycut_lock()
-        swaps = [s for s in fc.get("seed") or [] if s.get("say")]
+        swaps = sum(1 for m in movies for s in m.get("seed") or [] if s.get("say"))
+        sent = movie_title(movies[0]) if len(movies) == 1 else f"{len(movies)} movies (in the queue list on the right)"
         note = ttk.Label(self, style="Hint.TLabel", wraplength=900, justify="left", text=(
-            f"FamilyCut sent {fc.get('title') or Path(fc['movie']).name}. Check the settings (Settings...) and press "
-            "Start: it works on this movie, whatever is picked in the list. ProfMute listens, asks you about the words "
-            "it is not sure of, and shows you the transcript to check; FamilyCut makes the FamilyCut Edition "
-            "afterwards, with its scenes cut, so nothing is written here."
-            + (f"\n\nFamilyCut has {len(swaps)} word(s) to say instead (in the transcript in purple). They are said "
+            f"FamilyCut sent {sent}. Check the settings (Settings...) and press Start: it works on "
+            + ("this movie" if len(movies) == 1 else "these movies") + ", whatever is picked in the list. ProfMute "
+            "listens" + ("" if len(movies) == 1 else " to each one") + ", asks you about the words it is not sure of"
+            + ("" if len(movies) == 1 else " (all together)") + ", and shows you the transcript"
+            + ("" if len(movies) == 1 else "s one after another") + " to check; FamilyCut makes the FamilyCut "
+            "Edition afterwards, with its scenes cut, so nothing is written here."
+            + (f"\n\nFamilyCut has {swaps} word(s) to say instead (in the transcript in purple). They are said "
                "only with \"Speak a clean word in the actor's voice\" ticked; otherwise they are muted." if swaps else "")
         ))
         note.pack(after=self.top, fill="x", pady=(0, 8))
         note.bind("<Configure>", lambda e: note.configure(wraplength=max(300, e.width - 8)))   # as wide as the window
+        self.queue_add([{"movie": m["movie"], "title": movie_title(m)} for m in movies])
         self.status.set("For FamilyCut: check the settings, then press Start.")
 
     def familycut_lock(self):
-        """For FamilyCut, one movie and no output to choose: FamilyCut decides where the sound goes (and which
+        """For FamilyCut, no movies and no output to choose: FamilyCut decides where the sound goes (and which
         subtitles are used)."""
         for w in self.out_widgets + self.fixed_for_familycut + self.batch_only + [self.subs_btn, self.auto_subs_btn]:
             w.configure(state="disabled")   # (the transcript always, no preview)
+
+    def start_familycut(self):
+        """Start for FamilyCut: its movies, each with the work places FamilyCut chose, in rounds."""
+        jobs, missing = [], []
+        shared = self.shared_args(log_box=not self.log_beside.get())
+        if not shared:
+            return
+        for m in self.fc["movies"]:
+            movie, srt = m["movie"], m.get("srt") or ""
+            if not os.path.isfile(movie):
+                missing.append(f"{movie_title(m)}: the movie file is missing")
+                continue
+            if srt and not os.path.isfile(srt):
+                missing.append(f"{movie_title(m)}: its subtitle file is missing")
+                continue
+            log = ["--log-dir", os.path.dirname(m["out"])] if self.log_beside.get() else []
+            cmd = self.command(movie) + shared + log + ["--conflicts", "ask"] + (["--srt", srt] if srt else []) + \
+                ["--out", m["out"]] + (["--out-srt", m["out_srt"]] if m.get("out_srt") else [])
+            jobs.append({"cmd": cmd, "out": m["out"], "title": movie_title(m), "movie": movie, "batch": True,
+                         "fc": m})
+        if missing:
+            messagebox.showwarning("ProfMute", "Left out:\n" + "\n".join(missing))
+        if not jobs:
+            return
+        self.later = None
+        self.in_rounds(jobs)
+        self.run_jobs(jobs)
 
     def seed_familycut(self, job):
         """FamilyCut's word swaps go into the saved analysis as transcript changes, on the words Whisper heard
@@ -1441,7 +1477,7 @@ class App(ttk.Frame):
         seeded = data.get("familycut_seeded") or []
         done = {(s["key"]) for s in seeded}
         added = 0
-        for s in self.fc.get("seed") or []:
+        for s in job["fc"].get("seed") or []:
             key = f"{s['start']:.2f}|{s['words'].lower()}|{s.get('say') or ''}"
             if key in done:
                 continue
@@ -1462,13 +1498,12 @@ class App(ttk.Frame):
         if added:
             self.write(f"    {added} change(s) from FamilyCut put in the transcript.\n")
 
-    def familycut_done(self, jobs):
-        """The transcript is checked: the answer goes back to FamilyCut and the window closes."""
-        job = jobs[0] if jobs else None
-        data = read_review(job["review"]) if job else None
+    def familycut_result(self, job):
+        """A movie's transcript is checked: its answer goes back to FamilyCut now (so the ones done stay done if the
+        rest is stopped). -> the number of spots to clean, or None when its analysis is gone."""
+        data = read_review(job["review"])
         if not data:
-            self.status.set("The analysis was not saved; press Start again.")
-            return self.set_running(False)
+            return None
         speak = "--speak" in job["write_cmd"]
         hits, _ = profmute.apply_picks(profmute.review_mutes(data)[0], data.get("picks") or {}, speak)
         result = {"version": 1, "profmute": profmute.__version__, "review": job["review"],
@@ -1476,12 +1511,28 @@ class App(ttk.Frame):
                   # with --speak every spot gets a clean word except one you only muted in the transcript (PICKED)
                   "said": sum(1 for h in hits if h[3] != profmute.PICKED) if speak else 0,
                   "seeded": data.get("familycut_seeded") or []}
-        profmute.save_review(self.fc["result"], result)
-        self.write(f"\n===== Done: {len(hits)} spot(s) to clean. Back to FamilyCut. =====\n")
+        profmute.save_review(job["fc"]["result"], result)
+        job["fc_spots"] = len(hits)
+        self.job_row(job, f"Back to FamilyCut: {len(hits)} spot(s)")
+        return len(hits)
+
+    def familycut_done(self, jobs):
+        """Every transcript is checked (each answer went back to FamilyCut with it): the window closes."""
+        back = [j for j in jobs if "fc_spots" in j]
+        if not back:
+            self.status.set("Nothing was listened to (see the messages); press Start again.")
+            self.write(f"\n===== {self.status.get()} =====\n")
+            self.jobs, self.job, self.later = [], None, None
+            return self.set_running(False)
+        spots = sum(j["fc_spots"] for j in back)
+        left = len(self.fc["movies"]) - len(back)
+        self.write(f"\n===== Done: {len(back)} movie(s), {spots} spot(s) to clean. Back to FamilyCut. =====\n"
+                   + (f"({left} movie(s) were not done: see the messages above.)\n" if left else ""))
         self.status.set("Done. Back to FamilyCut.")
         self.jobs, self.job, self.later = [], None, None
         self.set_running(False)
-        self.root.after(1200, self.close)
+        if not left:
+            self.root.after(1200, self.close)
 
     def row(self, parent, r, label, var, browse, hint=None, tip=None):
         name = ttk.Label(parent, text=label)
@@ -1656,22 +1707,6 @@ class App(ttk.Frame):
         if p:
             self.log_dir.set(os.path.normpath(p))
 
-    def movie_changed(self, *_):
-        """Suggest the ProfMute Edition's name next to the movie (profmute.clean_stem), unless the output box holds the
-        user's own choice."""
-        movie = self.path(self.movie)
-        if movie and self.path(self.out) in ("", self.auto_out):
-            self.auto_out = str(profmute.clean_names(movie, self.libraries)[0])
-            self.out.set(self.auto_out)
-
-    def out_changed(self, *_):
-        """Suggest <output name>.en.srt next to the output file, the name Plex pairs with the video."""
-        out = self.path(self.out)
-        if out and self.path(self.out_srt) in ("", self.auto_srt):
-            p = Path(out)
-            self.auto_srt = str(p.with_name((p.stem if p.suffix.lower() == ".mkv" else p.name) + ".en.srt"))
-            self.out_srt.set(self.auto_srt)
-
     def dry_changed(self):
         for w in self.out_widgets:
             w.configure(state="disabled" if self.dry.get() else "normal")
@@ -1754,7 +1789,6 @@ class App(ttk.Frame):
                                                 "(or the other way round).", parent=win)
             save_settings(libraries=libs, plex={"url": url, "token": token} if url else {})
             self.libraries = profmute.load_libraries()
-            self.movie_changed()
             self.view.load()
             win.destroy()
 
@@ -1825,57 +1859,7 @@ class App(ttk.Frame):
         return [self.python(), "-u", str(SCRIPT), str(movie)]
 
     def start(self):
-        if not self.fc:
-            return self.start_batch()
-        self.dry.set(False)           # FamilyCut needs the analysis, not a preview
-        movie, srt, out, out_srt = (self.path(v) for v in (self.movie, self.srt, self.out, self.out_srt))
-        dry = self.dry.get()
-        if not os.path.isfile(movie):
-            return messagebox.showerror("ProfMute", "Choose a movie file first." if not movie
-                                        else f"This movie file does not exist:\n{movie}")
-        if srt and not os.path.isfile(srt):
-            return messagebox.showerror("ProfMute", f"This subtitle file does not exist:\n{srt}")
-        if not dry:
-            if not out:
-                return messagebox.showerror("ProfMute", "Choose where to save the ProfMute Edition.")
-            if not out.lower().endswith(".mkv"):
-                out += ".mkv"
-                self.out.set(out)
-                out_srt = self.path(self.out_srt)  # its suggestion follows the output name
-            if os.path.exists(out) and os.path.samefile(out, movie):
-                return messagebox.showerror("ProfMute", "The output file is the movie itself.\n"
-                                            "Pick a different name so the original stays untouched.")
-            if out_srt and not out_srt.lower().endswith(".srt"):
-                out_srt += ".srt"
-                self.out_srt.set(out_srt)
-            if out_srt and srt and os.path.exists(out_srt) and os.path.samefile(out_srt, srt):
-                return messagebox.showerror("ProfMute", "The clean subtitle file is the subtitle file being read.\n"
-                                            "Pick a different name so the original stays untouched.")
-        beside = self.log_beside.get()
-        shared = self.shared_args(log_box=not beside)
-        if not shared:
-            return
-        if beside:   # next to the ProfMute Edition (in a preview: where it would go)
-            shared += ["--log-dir", os.path.dirname(os.path.abspath(out or movie))]
-        if not dry:
-            existing = [p for p in (out, out_srt) if p and os.path.exists(p)]
-            if existing and not messagebox.askyesno("ProfMute", (
-                    "This file already exists:" if len(existing) == 1 else "These files already exist:")
-                    + "\n" + "\n".join(existing) + "\n\nReplace?"):
-                return
-
-        cmd = self.command(movie) + shared + ["--conflicts", "ask"]
-        if srt:
-            cmd += ["--srt", srt]
-        if not dry:
-            cmd += ["--out", out] + (["--out-srt", out_srt] if out_srt else [])
-        jobs = [{"cmd": cmd, "out": out, "title": os.path.basename(movie), "movie": movie}]
-        self.later = None
-        if self.fc:                                     # for FamilyCut: always in rounds, with the transcript
-            self.review_transcript.set(True)
-        if not dry and self.review_transcript.get():   # listen, ask, show the transcript, then write
-            self.in_rounds(jobs)
-        self.run_jobs(jobs)
+        return self.start_familycut() if self.fc else self.start_batch()
 
     def start_batch(self):
         """The movies picked in the list, one after another (a show or a season: all its episodes); while a run is
@@ -2003,7 +1987,7 @@ class App(ttk.Frame):
         REVIEW.mkdir(exist_ok=True)
         prune_reviews()
         for j in jobs:
-            path = self.fc["review"] if self.fc else str(review_file(j["movie"], j["out"]))
+            path = j["fc"]["review"] if self.fc else str(review_file(j["movie"], j["out"]))
             j.update(review=path, round=1, write_cmd=j["cmd"] + ["--from-review", path] + (["--keep-review"] if self.fc else []),
                      cmd=j["cmd"] + ["--review-file", path])
         if add:
@@ -2327,6 +2311,8 @@ class App(ttk.Frame):
         self.write(f"    Transcript of {job['title']}: {len(picks.get('mute', []))} muted by you, "
                    f"{len(picks.get('keep', []))} kept by you, {len(picks.get('say', []))} word(s) chosen by you\n")
         self.job_row(job, "Reviewed")
+        if self.fc:
+            self.familycut_result(job)
         self.next_transcript()
 
     def write_round(self):
@@ -2402,6 +2388,8 @@ class App(ttk.Frame):
             job["listened"] = data is not None
             asks = len(open_questions(data)) if data else 0
             row = f"Listened: {asks} question(s)" if asks else "Listened: no questions"
+            if self.fc and job["listened"]:
+                self.seed_familycut(job)                # FamilyCut's word swaps, before the questions
         else:
             self.results[outcome] += 1
         if outcome == "done" and not listening and not self.dry.get():   # a ProfMute Edition was written
@@ -2417,8 +2405,6 @@ class App(ttk.Frame):
             for waiting in self.jobs:
                 self.mark(waiting["movie"], "Not run")
         if listening and not self.cancelled and self.later and (batch or outcome == "done"):   # on to the questions
-            if self.fc and job.get("listened"):
-                self.seed_familycut(job)
             self.jobs, self.job = [], None
             return self.start_review()
         if batch:
@@ -2520,7 +2506,7 @@ def main():
         pass
     familycut = None   # profmute_gui.py --familycut <request.json>: opened by FamilyCut (App.enter_familycut)
     if len(sys.argv) == 3 and sys.argv[1] == "--familycut":
-        familycut = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+        familycut = load_familycut(sys.argv[2])
     root = tk.Tk()
     root.title(f"ProfMute {profmute.__version__}")
     root.minsize(1100, 700)
