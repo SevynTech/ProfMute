@@ -4,15 +4,28 @@
 
 **ProfMute was coded 100% by AI. I did not write any of the code myself.**
 
-ProfMute makes a copy of a movie with the profanity muted. It listens to the audio with
-[Whisper](https://github.com/openai/whisper) speech recognition, finds the words on your word list,
-and silences just those moments. The picture is not re-encoded, and your original file is never
-changed.
+ProfMute makes a **ProfMute Edition** of a movie: a copy with the profanity muted. It listens to
+the audio with [Whisper](https://github.com/openai/whisper) speech recognition, finds the words on
+your word list, and silences just those moments, or says a clean word in their place in the actor's
+own voice. The picture is not re-encoded, and your original file is never changed.
 
 It also writes a copy of the subtitles with the same words removed, and a log of every word it
 muted so you can check its work.
 
 Everything runs on your own PC. Nothing about your movies is sent anywhere.
+
+## Its sister program: FamilyCut
+
+ProfMute works on the language. For the rest of a movie there is
+[FamilyCut](https://github.com/SevynTech/FamilyCut), made for parents who like to decide what their
+children watch: a local AI points out the scenes and lines you may want to know about first (sex
+scenes and nudity, for example), you decide what happens to each one, and FamilyCut makes a
+**FamilyCut Edition** with your choices applied. It uses ProfMute to clean the language, so its
+editions have both.
+
+The two programs look and work the same, use the same Plex libraries, and show each other's work:
+every movie in ProfMute's list shows whether it has a ProfMute Edition, a FamilyCut Edition, or
+both. FamilyCut's installer installs ProfMute too; ProfMute on its own never needs FamilyCut.
 
 ## What you need
 
