@@ -352,12 +352,16 @@ def review_file(movie, out):
 
 
 def prune_reviews(days=30):
-    """Analyses left over from batches never finished: removed after a month, with their clips."""
+    """Analyses left over from batches never finished: removed after a month, with their clips. One kept with its
+    ProfMute Edition (Review..., making it again without listening) stays as long as that edition is there."""
     if not REVIEW.is_dir():
         return
     for f in REVIEW.glob("*.json"):
         try:
             if time.time() - f.stat().st_mtime > days * 86400:
+                written = (read_review(f) or {}).get("written")
+                if written and os.path.exists(written.get("out", "")):
+                    continue
                 profmute.drop_review(str(f))
         except OSError:
             pass
@@ -569,7 +573,7 @@ class Transcript:
     (or words dragged across) to choose what is said in its place. done(data) gets the saved analysis back with
     the changes ("picks") in it."""
 
-    def __init__(self, app, job, data, done):
+    def __init__(self, app, job, data, done, done_text="Done"):
         self.app, self.job, self.data, self.done = app, job, data, done
         self.words = [tuple(w[:3]) for w in data["words"]]
         starts = [w[0] for w in self.words]
@@ -681,7 +685,7 @@ class Transcript:
         actions.pack(fill="x", pady=(6, 0))
         self.summary = tk.StringVar()
         ttk.Label(actions, textvariable=self.summary).pack(side="left")
-        ttk.Button(actions, text="Done", command=self.finish).pack(side="right")
+        ttk.Button(actions, text=done_text, command=self.finish).pack(side="right")
         self.mute_btn = ttk.Button(actions, text="Mute selected", command=self.mute_selected)
         self.mute_btn.pack(side="right", padx=6)
         Tooltip(self.mute_btn, "Mute the words you dragged across, as one phrase.")
@@ -1036,8 +1040,11 @@ class ChoicesReview:
             "Said differently": lambda r: r["result"].startswith("Said"), "Left in": lambda r: r["result"] == "Left in",
             "Your own choices": lambda r: r["mine"]}
 
-    def __init__(self, app, movie, edition, log):
-        self.app, self.movie, self.edition, self.log = app, Path(movie), Path(edition), Path(log)
+    def __init__(self, app, movie, edition, log, item=None):
+        self.app, self.movie, self.edition, self.log, self.item = app, Path(movie), Path(edition), Path(log), item
+        self.kept = review_file(self.movie, self.edition)
+        kept = read_review(self.kept) or {}
+        self.can_change = bool(kept.get("written") and kept.get("words"))
         self.rows, facts = read_log(log)
         win = self.win = tk.Toplevel(app.root)
         win.title(f"ProfMute - your choices: {self.movie.name}")
@@ -1100,6 +1107,16 @@ class ChoicesReview:
         orig.pack(side="left", padx=6)
         Tooltip(orig, "The same moment from your movie, as it was.")
         ttk.Button(acts, text="Close", command=win.destroy).pack(side="right")
+        change = ttk.Button(acts, text="Change and write again...", command=self.change)
+        change.pack(side="right", padx=(6, 0))
+        if not self.can_change:
+            change.state(["disabled"])
+        Tooltip(change, "Open the transcript as this ProfMute Edition has it: click a word to mute it or to keep it, "
+                        "or right-click to say another word. Then ProfMute writes the edition again with your "
+                        "changes, without listening to the movie again (a few minutes)." if self.can_change else
+                "This ProfMute Edition was made before ProfMute kept what it heard. Make it again once (it listens "
+                "again; untick \"Skip movies that already have a ProfMute Edition\"), and from then on its choices "
+                "can be changed here without listening.")
         open_log = ttk.Button(acts, text="Open the log", command=lambda: os.startfile(self.log))
         open_log.pack(side="right", padx=6)
         Tooltip(open_log, f"The whole log ProfMute wrote for this edition:\n{self.log}")
@@ -1122,6 +1139,24 @@ class ChoicesReview:
         if first:
             self.tree.selection_set(first[0])
             self.tree.focus(first[0])
+
+    def change(self):
+        """The transcript as the ProfMute Edition has it, to change; then the edition written again from the kept
+        analysis (no listening)."""
+        if self.app.running:
+            return messagebox.showinfo("ProfMute", "ProfMute is working on a run. Change this edition when it is done.",
+                                       parent=self.win)
+        data = read_review(self.kept)
+        if not data:
+            return messagebox.showerror("ProfMute", "What ProfMute heard for this edition is gone. Make it again (it "
+                                        "listens again).", parent=self.win)
+        job = {"title": self.movie.name, "movie": str(self.movie), "review": str(self.kept)}
+        self.win.destroy()
+        Transcript(self.app, job, data, self.write_again, done_text="Write it again")
+
+    def write_again(self, data):
+        profmute.save_review(str(self.kept), data)
+        self.app.write_again(self.movie, self.edition, self.kept, self.item)
 
     def hear(self, source):
         """A few seconds around the picked spot, from the ProfMute Edition or the original."""
@@ -1614,9 +1649,25 @@ class App(ttk.Frame):
             return messagebox.showinfo("ProfMute", "The ProfMute Edition is there, but its log is not, so its choices "
                                        "cannot be shown. ProfMute looked in:\n" + "\n".join(str(p.parent) for p in places))
         try:
-            ChoicesReview(self, movie, edition, log)
+            ChoicesReview(self, movie, edition, log, item)
         except OSError as e:
             messagebox.showerror("ProfMute", f"The log could not be read:\n{e}")
+
+    def write_again(self, movie, edition, kept, item=None):
+        """Change and write again (the review screen): the ProfMute Edition written again from its kept analysis,
+        with the changes made in the transcript; nothing is listened to."""
+        if self.running:
+            return messagebox.showinfo("ProfMute", "ProfMute is working on a run. Write it again when it is done.")
+        shared = self.shared_args(log_box=not self.log_beside.get())
+        if not shared:
+            return
+        srt = self.subs.get(os.path.normcase(str(movie)), "")
+        cmd = self.command(movie) + shared + ["--conflicts", "auto"] + (["--srt", srt] if srt and os.path.isfile(srt)
+              else []) + (["--log-dir", str(Path(edition).parent)] if self.log_beside.get() else []) + \
+            ["--out", str(edition), "--from-review", str(kept), "--keep-analysis", str(kept)]
+        self.later = None
+        self.run_jobs([{"cmd": cmd, "out": str(edition), "title": Path(movie).name, "batch": True, "movie": str(movie),
+                        "round": 3}])
 
     def set_subtitle(self):
         """Choose a subtitle file by hand for the picked movies."""
@@ -2265,7 +2316,8 @@ class App(ttk.Frame):
                 self.mark(movie, "Skipped: has a ProfMute Edition")
             else:
                 cmd = self.command(movie) + shared + (["--srt", srt] if srt else []) + \
-                      (["--log-dir", str(out.parent)] if log_beside else [])
+                      (["--log-dir", str(out.parent)] if log_beside else []) + \
+                      ([] if dry else ["--keep-analysis", str(review_file(movie, out))])
                 jobs.append({"cmd": cmd if dry else cmd + ["--out", str(out)], "out": str(out),
                              "title": movie.name, "batch": True, "movie": str(movie), "srt": srt,
                              "root": str(root) if root else ""})

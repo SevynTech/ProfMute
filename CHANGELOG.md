@@ -69,6 +69,10 @@
 - **Review your choices** in a ProfMute Edition already made (**Review...**, or double-click the movie), as in
   FamilyCut's review screen: every word muted, said differently or left in, with why, and each spot to hear in the
   ProfMute Edition or the original. Read from the edition's log, so older editions can be reviewed too.
+- **Change and write again**: ProfMute keeps what it heard with each ProfMute Edition, so the review screen can open
+  the transcript as the edition has it; change words, and the edition is written again in minutes without listening.
+  Making an edition again from the list does not listen again either, and keeps your answers (unless the movie file
+  or the listening settings changed). A saved analysis now also checks the movie file has not changed.
 - **NVIDIA's libraries are stored once** when ProfMute and SubSync are both installed: the files that are the same in both (about 2 GB) become one file with two names (hard links), so either program can still be uninstalled on its own.
 - **Shut down the PC when the queue is done**, under the queue, as in FamilyCut and SubSync. It shuts down once
   everything that does not need you is done: after listening, when questions or transcripts are waiting, or when the

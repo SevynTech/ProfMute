@@ -240,6 +240,15 @@ narrows the list to what was left in, what was said differently, or your own cho
 from the edition's log, so it works for every ProfMute Edition that still has its log, the ones
 made before this version too.
 
+ProfMute keeps what it heard for each ProfMute Edition it writes (in its `review` folder, a few
+hundred KB a movie, for as long as the edition is there). So **Change and write again...** in the
+review screen opens the transcript as the edition has it: click a word to mute it or keep it, or
+right-click to say another word, and press **Write it again**. The edition is written again with
+your changes in a few minutes, without listening to the movie again. Making an edition again from
+the list (untick "Skip movies that already have a ProfMute Edition") does not listen again either,
+and keeps your answers, unless the movie file or the listening settings have changed. Editions
+made before this version listen once more the first time they are made again.
+
 ### Where the ProfMute Editions go
 
 Each ProfMute Edition goes to your editions library (see [Plex libraries](#plex-libraries)) unless

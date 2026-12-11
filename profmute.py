@@ -25,7 +25,7 @@ decide, --conflicts auto lets three listens decide. --confirm double-checks wher
 Subtitle lookup order: --srt, then <name>.en.srt / <name>.srt next to the movie, then an English
 text subtitle track inside the file.
 """
-import argparse, bisect, gc, hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile
+import argparse, bisect, gc, hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
 from collections import Counter
 from pathlib import Path
 
@@ -1786,11 +1786,13 @@ def review_clips(path):
     return str(Path(path).with_suffix("")) + "-clips"
 
 
-def review_is_current(path, settings):
+def review_is_current(path, settings, src=None):
+    """A saved analysis made with these settings (and of this very movie file, given src) can be used again."""
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8")).get("settings") == settings
+        state = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
+    return state.get("settings") == settings and (src is None or state.get("movie") == movie_identity(src))
 
 
 def save_review(path, state):
@@ -1856,6 +1858,31 @@ def find_phrase(words, text, start, end, near=None):
         if [norm(words[i + k][2])[1] for k in range(len(want))] == want and                 (best is None or abs(words[i][0] - near) < abs(words[best][0] - near)):
             best = i
     return None if best is None else (best, best + len(want) - 1)
+
+
+def finish_analysis(a, src, settings, out, fresh):
+    """The ProfMute Edition is written. With --keep-analysis the analysis is kept with it, marked as written (its Play
+    clips dropped): the edition can be made again without listening, and changed in the review screen. fresh: the
+    analysis of a run that listened just now (no saved one). Otherwise a batch's saved analysis is not needed now."""
+    if not a.keep_analysis:
+        if a.from_review and not a.keep_review:
+            drop_review(a.from_review)
+        return
+    if a.from_review:
+        try:
+            state = json.loads(Path(a.from_review).read_text(encoding="utf-8"))   # as saved: answers and changes in it
+        except (OSError, ValueError):
+            return
+    elif fresh is not None:
+        state = dict(fresh, settings=settings, movie=movie_identity(src), answers={"conflicts": {}, "unresolved": {}})
+    else:
+        return
+    state["written"] = {"out": str(out), "when": time.strftime("%Y-%m-%d %H:%M")}
+    save_review(a.keep_analysis, state)
+    shutil.rmtree(review_clips(a.keep_analysis), ignore_errors=True)
+    if a.from_review and os.path.normcase(os.path.abspath(a.from_review)) != \
+            os.path.normcase(os.path.abspath(a.keep_analysis)) and not a.keep_review:
+        drop_review(a.from_review)
 
 
 def drop_review(path):
@@ -2043,6 +2070,8 @@ def main():
                                           "answers added to it since; unanswered questions are decided as without asking")
     ap.add_argument("--sound-only", action="store_true", help="write only the cleaned audio track, lossless (FLAC), "
                                                               "instead of a ProfMute Edition of the movie (for FamilyCut)")
+    ap.add_argument("--keep-analysis", metavar="FILE", help="keep the analysis in FILE with the ProfMute Edition: made "
+                    "again with the same FILE (and settings), it is used instead of listening again")
     ap.add_argument("--keep-review", action="store_true", help="with --from-review: keep the saved analysis after "
                                                                "writing (FamilyCut writes again from the same one)")
     ap.add_argument("--list-models", action="store_true", help="print the models of models.txt as JSON and exit")
@@ -2084,10 +2113,15 @@ def main():
     # with --review-file: analyse only, and save the questions for later; with --from-review: write, with the answers
     later = bool(a.review_file) and not a.dry
     settings = analysis_settings(a, src, rules, model_name)
-    if later and review_is_current(a.review_file, settings):
+    if later and review_is_current(a.review_file, settings, src):
         print("Already analysed in an earlier batch: using that, and any answers you gave.")
         return
-    picked_lines, picks = [], {}
+    if a.keep_analysis and not a.from_review and not later and not a.dry and \
+            review_is_current(a.keep_analysis, settings, src):
+        print("Using what ProfMute heard when it last made this ProfMute Edition, with your answers and changes then: "
+              "no listening.")
+        a.from_review = a.keep_analysis
+    picked_lines, picks, fresh = [], {}, None
     if a.from_review:
         state, model = load_review(a.from_review, src), None
         hits, conflict_lines, decided = review_mutes(state)
@@ -2103,6 +2137,7 @@ def main():
             shutil.rmtree(clips, ignore_errors=True)
             Path(clips).mkdir(parents=True, exist_ok=True)
         state, model = analyse(a, src, out, out_srt, model_name, rules, later, clips)
+        fresh = json.loads(json.dumps(state)) if a.keep_analysis and not later else None   # before padding notes
         if later:
             save_review(a.review_file, dict(state, settings=settings, movie=movie_identity(src),
                                             answers={"conflicts": {}, "unresolved": {}}))
@@ -2170,7 +2205,7 @@ def main():
     for line in unresolved_lines:
         print(f"    UNRESOLVED {line}")
     if a.dry or not merged:
-        if a.from_review and not a.dry and not a.keep_review:
+        if a.from_review and not a.dry and not a.keep_review and not a.keep_analysis:
             drop_review(a.from_review)
         return
 
@@ -2248,8 +2283,7 @@ def main():
         print("Clean subtitles:", out_srt)
     if not a.sound_only:          # the sound alone is FamilyCut's work file, not a copy for Plex
         tell_plex(out)
-    if a.from_review and not a.keep_review:
-        drop_review(a.from_review)
+    finish_analysis(a, src, settings, out, fresh)
 
 
 if __name__ == "__main__":
