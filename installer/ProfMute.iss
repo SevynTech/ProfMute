@@ -157,9 +157,9 @@ var
   OkButton: TNewButton;
   H: Integer;
 begin
-  H := 190;
-  if OfferSubSync then H := 270;
-  Form := CreateCustomForm(ScaleX(460), ScaleY(H), False, True);
+  H := 204;
+  if OfferSubSync then H := 284;
+  Form := CreateCustomForm(ScaleX(520), ScaleY(H), False, True);
   try
     Form.Caption := 'Uninstall ProfMute';
     Intro := TNewStaticText.Create(Form);
@@ -168,7 +168,7 @@ begin
     Intro.WordWrap := True;
     Intro.SetBounds(ScaleX(16), ScaleY(14), Form.ClientWidth - ScaleX(32), ScaleY(44));
     Intro.Caption := 'ProfMute and everything it downloaded into its folder will be removed. Your word list, '
-      + 'settings and logs are kept, so installing ProfMute again picks them up.';
+      + 'settings, logs and what it heard for each edition are kept, so installing ProfMute again picks them up.';
     Box := TNewCheckBox.Create(Form);
     Box.Parent := Form;
     Box.SetBounds(ScaleX(16), ScaleY(66), Form.ClientWidth - ScaleX(32), ScaleY(20));
@@ -178,22 +178,22 @@ begin
     Note.Parent := Form;
     Note.AutoSize := False;
     Note.WordWrap := True;
-    Note.SetBounds(ScaleX(34), ScaleY(88), Form.ClientWidth - ScaleX(50), ScaleY(58));
-    Note.Caption := 'Also your word list, settings and the logs in ProfMute''s folder, and the Whisper speech '
-      + 'models it downloaded (about 3 GB, in your user folder). Your ProfMute Editions and clean subtitles are never '
-      + 'removed.';
+    Note.SetBounds(ScaleX(34), ScaleY(88), Form.ClientWidth - ScaleX(50), ScaleY(72));
+    Note.Caption := 'Also your word list, settings, logs and what it heard in ProfMute''s folder, and the Whisper '
+      + 'speech models it downloaded (about 3 GB, in your user folder; SubSync downloads one again if it needs it). '
+      + 'Your ProfMute Editions and clean subtitles are never removed.';
     Box2 := TNewCheckBox.Create(Form);
     if OfferSubSync then
     begin
       Box2.Parent := Form;
-      Box2.SetBounds(ScaleX(16), ScaleY(150), Form.ClientWidth - ScaleX(32), ScaleY(20));
+      Box2.SetBounds(ScaleX(16), ScaleY(164), Form.ClientWidth - ScaleX(32), ScaleY(20));
       Box2.Caption := 'Also remove SubSync';
       Box2.Checked := False;
       Note2 := TNewStaticText.Create(Form);
       Note2.Parent := Form;
       Note2.AutoSize := False;
       Note2.WordWrap := True;
-      Note2.SetBounds(ScaleX(34), ScaleY(172), Form.ClientWidth - ScaleX(50), ScaleY(44));
+      Note2.SetBounds(ScaleX(34), ScaleY(186), Form.ClientWidth - ScaleX(50), ScaleY(44));
       Note2.Caption := 'ProfMute installed SubSync, which also works on its own (FamilyCut uses it too). Leave '
         + 'this unticked to keep using it.';
     end;
@@ -250,13 +250,13 @@ begin
 end;
 
 [UninstallDelete]
-; what ProfMute downloaded or wrote by itself. Kept: the log folder (the user's records), the settings and the
+; what ProfMute downloaded or wrote by itself. Kept: the log folder (the user's records), the review folder (what
+; it heard for each edition, with your answers), the settings and the
 ; edited lists. "Remove everything" in the uninstaller removes those too (see [Code]).
 Type: filesandordirs; Name: "{app}\.venv"
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\voice-models"
 Type: filesandordirs; Name: "{app}\speak-models"
-Type: filesandordirs; Name: "{app}\review"
 Type: filesandordirs; Name: "{app}\speak_stubs\tn\__pycache__"
 Type: filesandordirs; Name: "{app}\speak_stubs\tn\chinese\__pycache__"
 Type: filesandordirs; Name: "{app}\speak_stubs\tn\english\__pycache__"

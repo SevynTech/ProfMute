@@ -124,9 +124,10 @@ TIPS = {
                   "word; lower it if the end of the word before gets cut off.",
     "pad_after": "Seconds of extra silence after each muted word.\n\nRaise it if you can hear the end of a "
                  "word; lower it if the start of the next word gets cut off.",
-    "start": "Make a ProfMute Edition of every picked movie, one after another: the movie with the words on your "
-             "list muted, as \"<movie> {edition-ProfMute}.mkv\", so Plex lists it as an edition of the movie with its "
-             "own watch progress. The original is only read, never changed.\n\nWhile a run is going, this button "
+    "start": "Make a ProfMute Edition of every picked movie, one after another: ProfMute listens to each, checks what "
+             "it hears against the subtitles, and writes the movie with the words on your list muted, as \"<movie> "
+             "{edition-ProfMute}.mkv\", so Plex lists it as an edition of the movie with its own watch progress. The "
+             "original is only read, never changed.\n\nWhile a run is going, this button "
              "reads Add to this run: pick more movies and press it, and they join the run.",
     "queue": "Every movie in this run and how far it is. Movies added with Add to this run show up here too.",
     "remove": "Take the picked movies out of the run, if they have not started yet (a movie being worked on now, or "
@@ -1301,11 +1302,6 @@ class App(ttk.Frame):
         if not self.fc:
             self.review_btn.pack(side="left", padx=(8, 0))
         Tooltip(self.review_btn, TIPS["review"])
-        ttk.Label(right, style="Muted.TLabel", wraplength=410, justify="left", text=(
-            "ProfMute listens to each picked movie, checks what it hears against the subtitles, and makes its "
-            "ProfMute Edition with the words on your list muted. The movies run one after another; the original "
-            "is never changed. Forgot one? Pick it while the run is going and press Add to this run.")
-                  ).pack(anchor="w", pady=(8, 0))
 
         ttk.Label(right, text="This run", style="Head.TLabel").pack(anchor="w", pady=(14, 4))
         run_options = [

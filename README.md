@@ -35,7 +35,7 @@ ProfMute, FamilyCut and SubSync are made to work together, and each one also wor
   lines.
 - FamilyCut's **Clean the language** sends ProfMute one movie or a whole batch. Your answers in ProfMute come back to
   FamilyCut, so each FamilyCut Edition has both your scene choices and the clean language. When you cut nothing,
-  FamilyCut has ProfMute make a ProfMute Edition instead.
+  it is still a FamilyCut Edition: ProfMute writes it with the picture copied as it is, so it takes minutes.
 - ProfMute has SubSync fix the subtitles right after Whisper has listened to the movie, using the words Whisper heard,
   so the movie is not listened to twice.
 - Either program's SubSync step can be turned off in its Settings.
@@ -86,8 +86,8 @@ The two programs look and work the same, use the same Plex libraries, and show e
 every movie in ProfMute's list shows whether it has a ProfMute Edition, a FamilyCut Edition, or
 both. FamilyCut's installer installs ProfMute too; ProfMute on its own never needs FamilyCut.
 
-When FamilyCut finds no scene you want to cut but you still want the swearing gone, it has ProfMute
-make a ProfMute Edition of that movie, so the name always says what was done to it.
+When you cut nothing in FamilyCut but still want the swearing gone, it is still a FamilyCut Edition:
+ProfMute writes it for FamilyCut with the picture copied as it is, so it takes minutes.
 
 ## Another sister: SubSync
 
@@ -100,9 +100,10 @@ movie is out of step, SubSync fixes the file using the words Whisper just heard,
 listened to twice. The double-check below then lines up line by line, even for subtitles from
 another cut, where a single shift could never fit, and the clean subtitles come out in step too.
 **Put the subtitles in step first (SubSync)** in **Settings...** turns it off; it is on to start
-with. The **SubSync** column in the list shows which movies SubSync has already done. SubSync changes the subtitle file itself; whether it keeps the original as
-`Movie.en.srt.original` is set in SubSync's own window (off to start with). Subtitles taken from
-inside the movie file are not changed.
+with. The **SubSync** column in the list shows which movies SubSync has already done. SubSync
+changes the subtitle file itself; whether it keeps the original as `Movie.en.srt.original` is set
+in SubSync's own window (off to start with). Subtitles taken from inside the movie file are not
+changed.
 
 ## What you need
 
@@ -114,7 +115,7 @@ inside the movie file are not changed.
 - An internet connection for the first run.
 - **A graphics card from NVIDIA is strongly recommended.** With one, a two-hour movie takes
   roughly 10 to 15 minutes. Without one ProfMute still works, on the processor, but the default
-  model can take hours per movie; pick a smaller model (see [Models](#models)).
+  model can take hours per movie; pick a smaller model (see [Choosing the Whisper model](#choosing-the-whisper-model)).
   AMD and Intel graphics cards are not used for speed-up.
 - [ffmpeg](https://ffmpeg.org). If it is not installed, ProfMute offers to install it for you.
 
@@ -126,8 +127,8 @@ Both downloads are on the [latest release](https://github.com/SevynTech/ProfMute
 your Windows account only, so it needs no administrator rights. Its last step downloads Python and
 the speech recognition and voice removal libraries (about 4.7 GB), which takes a few minutes.
 If SubSync is not on your PC yet, the installer installs it too (about 1.5 GB more), with a desktop
-shortcut unless you untick it. ProfMute and
-SubSync are then in the Start menu. To remove it, use Windows Settings > Apps > Installed apps.
+shortcut unless you untick it. ProfMute and SubSync are then in the Start menu. To remove it, see
+[Uninstalling](#uninstalling).
 
 **From the zip (nothing is installed).** Download the `ProfMute` zip, unzip the `ProfMute`
 folder somewhere you can write to, such as `Documents` (not `Program Files`), and double-click
@@ -137,17 +138,6 @@ it, delete the folder.
 Windows may show "Windows protected your PC" because neither file is signed. Choose **More info**,
 then **Run anyway**. If you would rather not run an exe at all, unzip the zip, open a terminal in
 the ProfMute folder and run `tools\uv.exe run python profmute_gui.py`.
-
-**Uninstalling** keeps what you made yours, so installing again picks it up: the word list, the
-model lists, your settings and the `log` folder in ProfMute's folder. Everything ProfMute
-downloaded into its folder (Python, the libraries, the voice and speaking models) is removed. The
-Whisper speech models stay too: they are stored in `%USERPROFILE%\.cache\huggingface`.
-
-To take it all, tick **Remove everything** in the window that appears while uninstalling (it is
-unticked unless you tick it): that also removes the word list, model lists, settings and logs, and
-the Whisper models ProfMute downloaded. Your ProfMute Editions and clean subtitles are never removed.
-When ProfMute's installer put SubSync on your PC, that window also offers **Also remove SubSync**
-(unticked, so you can keep using it).
 
 ## Using it
 
@@ -212,7 +202,8 @@ one:
 Each answer is saved as you give it. If you press **Stop the running job** or close ProfMute during the
 questions, pick the same movies and start again later: the movies are not listened to again, and
 only the questions you have not answered come back. The saved analyses are kept in a `review` folder
-next to ProfMute until each ProfMute Edition is written (ones never used are removed after a month).
+next to ProfMute; one kept with its ProfMute Edition stays as long as the edition is there (see
+[Reviewing your choices](#reviewing-your-choices)), and ones never used are removed after a month.
 
 **Shut down the PC when the queue is done** (under the queue) fits this: tick it, start a big run
 at night, and once every movie has been listened to the PC shuts down instead of waiting for your
@@ -249,7 +240,34 @@ the list (untick "Skip movies that already have a ProfMute Edition") does not li
 and keeps your answers, unless the movie file or the listening settings have changed. Editions
 made before this version listen once more the first time they are made again.
 
-### Where the ProfMute Editions go
+### Options
+
+The options for each run are on the right of the list. Everything else is in **Settings...**:
+**Cleaning** (the word list, the models, padding and how words are muted) and **Where files go**
+(the Plex libraries, the output folder and the logs), with **Dark mode** at the bottom.
+
+- **Put the log next to the ProfMute Edition**: on by default. Untick it and every log goes to the
+  **Log folder** instead, which starts as a `log` folder next to the program.
+- **Word list**: the list of words to mute. **Edit** opens it. See [Word list](#word-list).
+- **Whisper model**: bigger is more accurate and slower. See [Choosing the Whisper model](#choosing-the-whisper-model).
+- **Padding**: extra silence before and after each word. If you can hear the end of a word, raise
+  "after the word".
+- **Confirm each word with a second listen**: on by default. See
+  [How well it works](#how-well-it-works).
+- **Let me hear and decide unresolved words**: on by default. See
+  [How well it works](#how-well-it-works).
+- **Let me review the transcript before writing**: off by default. See
+  [Reviewing the transcript](#reviewing-the-transcript).
+- **Preview only**: writes only the log, so you can see what would be muted.
+- **Fade in and out at each mute**, **Mute only the dialogue channel**, **Check the front
+  left/right speakers too**, **Remove only the voice with AI** and **Voice model**: see
+  [How a muted word sounds](#how-a-muted-word-sounds).
+- **Speak a clean word in the actor's voice (AI)**: off by default. See
+  [Speaking a clean word](#speaking-a-clean-word).
+- **Put the subtitles in step first (SubSync)**: on by default (greyed out if SubSync is not
+  installed). See [Another sister: SubSync](#another-sister-subsync).
+
+## Where the ProfMute Editions go
 
 Each ProfMute Edition goes to your editions library (see [Plex libraries](#plex-libraries)) unless
 you choose an **Output folder** in **Settings... > Where files go**; with neither, it goes next to
@@ -312,7 +330,7 @@ only skips the ones that still exist.
 Jellyfin and Emby users: point the output folder at a library folder and the ProfMute Editions show
 up after its next scan.
 
-### Plex server
+## Plex server
 
 Optional. Plex often does not notice new files on a network drive until its next full library scan,
 which can be hours away. In **Settings... > Where files go > Plex libraries...**, give ProfMute your
@@ -331,7 +349,7 @@ copy the text after `X-Plex-Token=` at the end of the page's address. The addres
 like `192.168.1.20` (Plex's usual port 32400 is added, or give your own after a colon:
 `192.168.1.20:32401`).
 
-### Notifications
+## Notifications
 
 Optional. ProfMute can tell your phone when it needs you, so a long run can go on while you are
 somewhere else: when it is waiting for your answers or for you to check a transcript (only if you have
@@ -348,33 +366,6 @@ password, or put an access token in the password box with no user name.
 **What is sent.** Only a short message such as "Done: Iron Man (2008).mkv", to the server you named, and only
 while a topic is filled in. Anyone who knows a topic on ntfy.sh can read it, so pick a long name nobody would guess,
 or use your own server. The settings, password included, are kept only in ProfMute's settings on your PC.
-
-### Options
-
-The options for each run are on the right of the list. Everything else is in **Settings...**:
-**Cleaning** (the word list, the models, padding and how words are muted) and **Where files go**
-(the Plex libraries, the output folder and the logs), with **Dark mode** at the bottom.
-
-- **Put the log next to the ProfMute Edition**: on by default. Untick it and every log goes to the
-  **Log folder** instead, which starts as a `log` folder next to the program.
-- **Word list**: the list of words to mute. **Edit** opens it. See [Word list](#word-list).
-- **Whisper model**: bigger is more accurate and slower. See [Models](#models).
-- **Padding**: extra silence before and after each word. If you can hear the end of a word, raise
-  "after the word".
-- **Confirm each word with a second listen**: on by default. See
-  [How sure is it?](#how-sure-is-it).
-- **Let me hear and decide unresolved words**: on by default. See
-  [How sure is it?](#how-sure-is-it).
-- **Let me review the transcript before writing**: off by default. See
-  [Reviewing the transcript](#reviewing-the-transcript).
-- **Preview only**: writes only the log, so you can see what would be muted.
-- **Fade in and out at each mute**, **Mute only the dialogue channel**, **Check the front
-  left/right speakers too**, **Remove only the voice with AI** and **Voice model**: see
-  [How a muted word sounds](#how-a-muted-word-sounds).
-- **Speak a clean word in the actor's voice (AI)**: off by default. See
-  [Speaking a clean word](#speaking-a-clean-word).
-- **Put the subtitles in step first (SubSync)**: on by default (greyed out if SubSync is not
-  installed). See [Another sister: SubSync](#another-sister-subsync).
 
 ## How a muted word sounds
 
@@ -452,7 +443,7 @@ It needs an NVIDIA graphics card. The first time, it downloads about 14 GB of mo
 [Models ProfMute uses](#models-profmute-uses)). It adds about 10 seconds for each sentence with a
 swear: 5 to 10 minutes for a typical movie, up to about 40 minutes for one full of swearing.
 
-## How sure is it?
+## How well it works
 
 Speech recognition is not perfect, and you should know where it goes wrong:
 
@@ -611,7 +602,7 @@ The Whisper models are in `%USERPROFILE%\.cache\huggingface`, the voice models i
 `voice-models` folder and the "Speak a clean word" models in the `speak-models` folder, both next to
 `ProfMute.exe`.
 
-## Models
+### Choosing the Whisper model
 
 `models.txt`, next to `ProfMute.exe`, lists the speech recognition (Whisper) models offered in
 the window, one per line as `name | note`. The window shows each model's download size and whether
@@ -672,8 +663,9 @@ the `voice-models` folder the first time it is used. The first line of the file 
   `<movie>.clean.mkv`; "Skip movies that already have a ProfMute Edition" knows every name and place.
 - `<edition name>.en.srt`: the subtitles with the words deleted (or, with **Speak a clean word**, the
   spoken word in their place). The lines and their timing are the original file's (after SubSync, if
-  it put them in step), shifted only when the whole file runs early or late. Media players and Plex pick it up by its name. **The subtitle tracks inside the clean `.mkv` are copies of the originals and still
-  contain the words**, so select the `.srt` when watching.
+  it put them in step), shifted only when the whole file runs early or late. Media players and Plex
+  pick it up by its name. **The subtitle tracks inside the clean `.mkv` are copies of the originals
+  and still contain the words**, so select the `.srt` when watching.
 - `<movie>.profmute.txt`, next to the ProfMute Edition unless you chose the log folder: every muted
   spot with its time and length, how conflicts were settled, anything `UNRESOLVED`, and the
   settings used.
@@ -691,7 +683,9 @@ tools\uv.exe run python profmute.py --help
 
 To listen now and answer later, as the three rounds do: run once with `--review-file answers.json`
 (it listens, saves the questions and writes nothing), add your answers to that file, then run the
-same command with `--from-review answers.json` instead to write the ProfMute Edition.
+same command with `--from-review answers.json` instead to write the ProfMute Edition. Add
+`--keep-analysis kept.json` to keep what was heard with the edition: run again with the same file
+(and settings), it writes the edition without listening again.
 
 ## Building from source
 
@@ -713,10 +707,26 @@ uv run python build_dist.py
 It compiles the small launcher (`launcher\ProfMute.cs`), copies an explicit list of files into
 `dist\ProfMute`, zips that folder, and builds the installer from it (`installer\ProfMute.iss`).
 
+## Uninstalling
+
+Uninstall ProfMute from Windows' **Installed apps** (or, from the zip, delete its folder). It keeps
+what you made yours, so installing again picks it up: the word list, the model lists, your
+settings, the `log` folder and the `review` folder (what it heard for each edition, with your
+answers and changes) in ProfMute's folder. Everything ProfMute downloaded into its folder (Python,
+the libraries, the voice and speaking models) is removed. The Whisper speech models stay as well:
+they are stored in `%USERPROFILE%\.cache\huggingface`, where SubSync uses the same ones.
+
+To take it all, tick **Remove everything** in the window that appears while uninstalling (it is
+unticked unless you tick it): that also removes the word list, model lists, settings, logs, what it
+heard, and the Whisper models ProfMute downloaded (SubSync downloads one again when it next needs
+it). Your ProfMute Editions and clean subtitles are never removed. When ProfMute's installer put
+SubSync on your PC, that window also offers **Also remove SubSync** (unticked, so you can keep
+using it).
+
 ## License
 
-ProfMute is released under the MIT license; see `LICENSE`. It builds on faster-whisper,
-CTranslate2, OpenAI's Whisper models, PyTorch, the voice separation code and models from
-Music-Source-Separation-Training and their authors, ffmpeg and uv; see `THIRD-PARTY-NOTICES.md`.
+MIT, see [LICENSE](LICENSE). ProfMute builds on faster-whisper, CTranslate2, OpenAI's Whisper
+models, PyTorch, the voice separation code and models from Music-Source-Separation-Training and
+their authors, ffmpeg and uv, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Use it on media you have the right to copy and modify.
