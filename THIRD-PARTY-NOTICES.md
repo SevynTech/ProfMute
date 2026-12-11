@@ -8,6 +8,10 @@ ProfMute itself is MIT licensed (see `LICENSE`). It relies on the software below
 on first run. Licensed under either the MIT license or the Apache License 2.0; both texts are in
 the `licenses` folder. <https://github.com/astral-sh/uv>
 
+**SubSync**, which puts the subtitles in step with the movie. Its installer comes inside
+ProfMute's installer and installs it as a program of its own, if it is not on your PC yet. MIT
+licensed. <https://github.com/SevynTech/SubSync> (see its own third-party notices).
+
 ## Downloaded to your PC on first run
 
 These are not part of the package. ProfMute's first-time setup downloads them from the Python
