@@ -64,6 +64,8 @@
 - **Stop the running job** is under the queue, next to Remove, as in FamilyCut and SubSync (it was Cancel,
   beside Start). It asks whether to stop just the movie being worked on (the run goes on with the next) or the
   whole run; during the questions and transcripts it asks before stopping them.
+- **A progress bar** above the queue, as in FamilyCut and SubSync: how far the movie being worked on is
+  (its four steps and the progress inside each), then how many questions and transcripts are done.
 
 ## 1.7.0 - 2026-12-08
 

@@ -913,6 +913,7 @@ class App(ttk.Frame):
         self.linebuf = ""        # script output not yet known to be text or a question
         self.cancelled = False
         self.skip_job = False      # Stop the running job, this movie only: the run goes on with the next
+        self.step = None           # the script's step now, (k, of): "2/4 ..." (the progress bar)
         self.jobs = []           # movies still to run; each {"cmd", "out", "title", "movie", "batch" (from the list)}
         self.job = None          # the one running now
         self.job_n = self.job_total = 0
@@ -1048,7 +1049,9 @@ class App(ttk.Frame):
                 self.fixed_for_familycut.append(box)
             if var in (self.skip_done, self.batch_ask, self.batch_later):
                 self.batch_only.append(box)
-        ttk.Label(right, textvariable=self.status, wraplength=410, justify="left").pack(anchor="w", pady=(10, 0))
+        self.bar = ttk.Progressbar(right, maximum=1.0)   # the movie being worked on (as in FamilyCut and SubSync)
+        self.bar.pack(fill="x", pady=(14, 4))
+        ttk.Label(right, textvariable=self.status, wraplength=410, justify="left").pack(anchor="w")
 
         ttk.Label(right, text="Queue", style="Head.TLabel").pack(anchor="w", pady=(12, 4))
         qb = ttk.Frame(right)
@@ -1616,6 +1619,7 @@ class App(ttk.Frame):
                   lightcolor=[("selected", c["bg"])])
             s.configure("Treeview", background=c["field"], fieldbackground=c["field"])
             s.map("Treeview", background=[("selected", c["accent"])], foreground=[("selected", "#ffffff")])
+            s.configure("TProgressbar", background=c["accent"], troughcolor=c["field"])
             s.configure("Treeview.Heading", background=c["button"], relief="flat")
             s.map("Treeview.Heading", background=[("active", c["hover"])])
             s.configure("Hint.TLabel", foreground=c["muted"])
@@ -2042,6 +2046,8 @@ class App(ttk.Frame):
         self.job = job = self.jobs.pop(0)
         self.job_n += 1
         self.writing, self.pending_cr, self.found, self.linebuf = None, False, None, ""
+        self.step = None
+        self.bar.configure(value=0)
         if job.get("batch"):
             self.write(f"{'' if self.job_n == 1 else chr(10)}===== [{self.job_n}/{self.job_total}] {job['title']} =====\n")
             self.mark(job["movie"], {1: "Listening...", 3: "Writing..."}.get(job.get("round"), "Running..."))
@@ -2111,10 +2117,12 @@ class App(ttk.Frame):
                 self.pending_cr = False
                 t.insert("end", "\n")
             elif part:
+                counter = self.pending_cr
                 if self.pending_cr:  # progress counters rewrite their own line
                     t.delete("end-1c linestart", "end-1c")
                     self.pending_cr = False
                 t.insert("end", part)
+                self.move_bar(part, counter)
                 if re.match(r"\d/\d ", part):
                     batch = f"[{self.job_n}/{self.job_total}] " if self.job and self.job.get("batch") else ""
                     batch = {1: "Listening ", 3: "Writing "}.get((self.job or {}).get("round"), "") + batch
@@ -2126,6 +2134,25 @@ class App(ttk.Frame):
                     self.found = int(found.group(1))
         t.see("end")
         t.configure(state="disabled")
+
+    def move_bar(self, part, counter):
+        """The progress bar follows the script: its steps ("2/4 listening...") and, within a step, the counters
+        that rewrite their own line ("  37%", "removing the voice 3/12")."""
+        step = re.match(r"(\d+)/(\d+) ", part)
+        if step and not counter:
+            k, of = int(step.group(1)), int(step.group(2))
+            if 0 < k <= of:
+                self.step = (k, of)
+                self.bar.configure(value=(k - 1) / of)
+            return
+        if not (counter and self.step):
+            return
+        pct = re.search(r"(\d+(?:\.\d+)?)%", part)
+        frac = re.search(r"(\d+)/(\d+)\s*$", part)
+        inside = float(pct.group(1)) / 100 if pct else int(frac.group(1)) / max(1, int(frac.group(2))) if frac else None
+        if inside is not None:      # (a step can have several counters, one after another: never backwards)
+            k, of = self.step
+            self.bar.configure(value=max(float(self.bar.cget("value")), (k - 1 + min(1.0, inside)) / of))
 
     # ------------------------------------------------------------ conflicts: the user decides
 
@@ -2266,6 +2293,7 @@ class App(ttk.Frame):
     def next_question(self):
         job, part, info = self.reviewing = self.questions.pop(0)
         self.question_n += 1
+        self.bar.configure(value=(self.question_n - 1) / max(1, self.question_total))   # the questions answered
         info = dict(info, can_go_back=bool(self.review_history), previous=self.review_previous.get((id(job), part, info["n"])))
         self.ask(info, movie=job["title"], number=(self.question_n, self.question_total))
 
@@ -2307,6 +2335,7 @@ class App(ttk.Frame):
         self.reviewing = None
         self.transcripts = [j for j in self.later if j.get("listened") and self.later_transcript
                             and (self.fc or not (read_review(j["review"]) or {}).get("transcript_done"))]
+        self.transcript_total = len(self.transcripts)
         if self.transcripts:
             self.write(f"\n===== {len(self.transcripts)} transcript(s) to review: waiting for you =====\n")
             for j in self.transcripts:
@@ -2317,6 +2346,8 @@ class App(ttk.Frame):
     def next_transcript(self):
         if not self.transcripts:
             return self.write_round()
+        total = getattr(self, "transcript_total", 0) or 1
+        self.bar.configure(value=(total - len(self.transcripts)) / total)              # the transcripts checked
         job = self.transcripts.pop(0)
         data = read_review(job["review"])
         if data is None:
@@ -2413,6 +2444,7 @@ class App(ttk.Frame):
             outcome, row = "done", "Nothing to mute"
         else:
             outcome, row = "done", f"Done: {self.found} muted"
+        self.bar.configure(value=1.0 if outcome == "done" else 0)
         listening = job.get("round") == 1
         if listening and outcome == "done":   # the first round of three: listened to, written later
             data = read_review(job["review"])
