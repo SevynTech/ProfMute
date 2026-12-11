@@ -1062,7 +1062,7 @@ class App(ttk.Frame):
         qframe = ttk.Frame(right)
         qframe.pack(fill="both", expand=True)
         self.qtree = ttk.Treeview(qframe, columns=("what", "state"), show="headings", height=5, selectmode="extended")
-        for key, text, w in (("what", "Movie", 250), ("state", "State", 150)):
+        for key, text, w in (("what", "Job", 250), ("state", "State", 150)):
             self.qtree.heading(key, text=text)
             self.qtree.column(key, width=w, anchor="w")
         qscroll = ttk.Scrollbar(qframe, command=self.qtree.yview)
@@ -1114,9 +1114,9 @@ class App(ttk.Frame):
         clean = ttk.Frame(tabs, padding=12)
         files = ttk.Frame(tabs, padding=12)
         alerts = ttk.Frame(tabs, padding=12)
-        tabs.add(clean, text="Cleaning")
-        tabs.add(files, text="Where files go")
-        tabs.add(alerts, text="Notifications")
+        tabs.add(clean, text="  Cleaning  ")
+        tabs.add(files, text="  Where files go  ")
+        tabs.add(alerts, text="  Notifications  ")
         alerts.columnconfigure(1, weight=1)
         self.ntfy_get = notify.rows(alerts, 0, settings.get("ntfy"), "ProfMute", NOTIFY_EVENTS)
 
