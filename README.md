@@ -48,7 +48,7 @@ movie is out of step, SubSync fixes the file using the words Whisper just heard,
 listened to twice. The double-check below then lines up line by line, even for subtitles from
 another cut, where a single shift could never fit, and the clean subtitles come out in step too.
 **Put the subtitles in step first (SubSync)** in **Settings...** turns it off; it is on to start
-with. SubSync changes the subtitle file itself; whether it keeps the original as
+with. The **SubSync** column in the list shows which movies SubSync has already done. SubSync changes the subtitle file itself; whether it keeps the original as
 `Movie.en.srt.original` is set in SubSync's own window (off to start with). Subtitles taken from
 inside the movie file are not changed.
 
@@ -73,7 +73,8 @@ Both downloads are on the [latest release](https://github.com/SevynTech/ProfMute
 **With the installer (easiest).** Download the `ProfMute-Setup` exe and run it. It installs for
 your Windows account only, so it needs no administrator rights. Its last step downloads Python and
 the speech recognition and voice removal libraries (about 4.7 GB), which takes a few minutes.
-If SubSync is not on your PC yet, the installer installs it too (about 1.5 GB more). ProfMute and
+If SubSync is not on your PC yet, the installer installs it too (about 1.5 GB more), with a desktop
+shortcut unless you untick it. ProfMute and
 SubSync are then in the Start menu. To remove it, use Windows Settings > Apps > Installed apps.
 
 **From the zip (nothing is installed).** Download the `ProfMute` zip, unzip the `ProfMute`
@@ -111,7 +112,9 @@ messages below. It looks and works like [FamilyCut](https://github.com/SevynTech
    next to the movie with the same name, or else the ones inside the movie file). An accurate
    subtitle file makes a big difference: see [Use good subtitles](#use-good-subtitles). **Set
    subtitle...** chooses one by hand for the picked movies; **Find them myself** goes back to the
-   ones ProfMute finds.
+   ones ProfMute finds. The **SubSync** column says what SubSync last made of those subtitles ("In
+   sync", "Fixed", "Out of sync", "Not sure"), whether ProfMute, FamilyCut or SubSync itself ran it;
+   it is empty when SubSync has not looked at them, or the file changed since.
 4. Press **Make the ProfMute Edition**.
 
 The first run with a model downloads it, which takes a while.

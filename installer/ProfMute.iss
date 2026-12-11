@@ -50,6 +50,7 @@ ExtraDiskSpaceRequired=2500000000
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+Name: "subsyncicon"; Description: "Create a desktop shortcut for &SubSync too (it can also be used on its own)"; GroupDescription: "Shortcuts:"; Check: SubSyncNeeded
 
 [Files]
 Source: "..\dist\ProfMute\*"; DestDir: "{app}"; Excludes: "words.txt,models.txt,voice-models.txt"; Flags: recursesubdirs ignoreversion
@@ -70,7 +71,7 @@ Type: files; Name: "{app}\.venv\profmute-ready"
 
 [Run]
 Filename: "{app}\ProfMute.exe"; Parameters: "--setup"; StatusMsg: "Downloading Python and the speech recognition and voice removal libraries, about 4.7 GB..."; Flags: waituntilterminated; BeforeInstall: Downloading(True); AfterInstall: Downloading(False)
-Filename: "{tmp}\SubSync-Setup.exe"; Parameters: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"; StatusMsg: "Installing SubSync {#SubSyncVersion}, which puts subtitles in step with their movie. It downloads about 1.5 GB of libraries, which takes a few minutes..."; Flags: waituntilterminated; Check: SubSyncNeeded; BeforeInstall: Downloading(True); AfterInstall: SubSyncInstalled
+Filename: "{tmp}\SubSync-Setup.exe"; Parameters: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART {code:SubSyncTasks}"; StatusMsg: "Installing SubSync {#SubSyncVersion}, which puts subtitles in step with their movie. It downloads about 1.5 GB of libraries, which takes a few minutes..."; Flags: waituntilterminated; Check: SubSyncNeeded; BeforeInstall: Downloading(True); AfterInstall: SubSyncInstalled
 Filename: "{app}\ProfMute.exe"; Description: "Open ProfMute now"; Flags: nowait postinstall skipifsilent
 
 [Code]
@@ -117,6 +118,14 @@ var
 begin
   Now := SubSyncVersionNow();
   Result := (Now = '') or OlderThan(Now, '{#SubSyncVersion}');
+end;
+
+function SubSyncTasks(Param: String): String;
+begin
+  if WizardIsTaskSelected('subsyncicon') then
+    Result := '/TASKS="desktopicon"'
+  else
+    Result := '';
 end;
 
 // The download can take minutes and reports no percentage: keep the bar moving so it does not look stuck.

@@ -18,6 +18,7 @@ editions (SubSync) has no edition columns.
 A row's kind: movie (a folder in the movie library), show, season, episode, file (a movie or episode added by
 itself), folder (an added folder, or a folder inside one).
 """
+import json
 import os
 import queue
 import re
@@ -71,6 +72,69 @@ def day(found, edition):
     """The date an edition was made, for its column ("" when there is none)."""
     hit = found.get(edition) if found else None
     return time.strftime("%Y-%m-%d", time.localtime(hit[1])) if hit else ""
+
+
+class SubSyncRecords:
+    """What SubSync last did to each subtitle file, from its own record (work\\status.json, in the SubSync next to
+    this program's folder or in its project folder), for ProfMute's and FamilyCut's "SubSync" column. A record
+    counts only while the subtitle file is as SubSync left it (same size and time)."""
+    WORDS = {"ok": "In sync", "fixed": "Fixed", "off": "Out of sync", "unsure": "Not sure"}
+
+    def __init__(self):
+        self.places = [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "SubSync" / "work" / "status.json",
+                       Path(r"C:\Projects\SubSync\work\status.json")]
+        self.seen, self.by_srt, self.by_folder, self.checked = None, {}, {}, 0.0
+
+    def read(self):
+        """Read the records again when one of the files has changed (looked at once a second at most)."""
+        if time.time() - self.checked < 1.0:
+            return
+        self.checked = time.time()
+        stamps = []
+        for p in self.places:
+            try:
+                stamps.append(p.stat().st_mtime)
+            except OSError:
+                stamps.append(None)
+        if stamps == self.seen:
+            return
+        self.seen, self.by_srt, self.by_folder = stamps, {}, {}
+        for p in self.places:
+            try:
+                table = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for srt, rec in table.items():
+                if not isinstance(rec, dict) or rec.get("kind") not in self.WORDS:
+                    continue
+                if srt not in self.by_srt or rec.get("when", "") > self.by_srt[srt].get("when", ""):
+                    self.by_srt[srt] = rec
+        for srt, rec in self.by_srt.items():
+            self.by_folder.setdefault(os.path.dirname(srt), []).append((srt, rec))
+
+    def words(self, kind, path, listing=None):
+        """The column's words for a row (kind movie: the subtitle files in its folder; a file: the ones named after
+        it), or "" when SubSync has not looked at them, or they changed since. listing: the folder's files as
+        editions.Finder lists them ([(name, path, time)]): their times are compared instead of asking the disk."""
+        self.read()
+        folder = os.path.normcase(str(path)) if kind == "movie" else os.path.dirname(os.path.normcase(str(path)))
+        stem = None if kind == "movie" else os.path.splitext(os.path.basename(os.path.normcase(str(path))))[0]
+        best = None
+        for srt, rec in self.by_folder.get(folder, ()):
+            if stem and not os.path.basename(srt).startswith(stem + "."):
+                continue
+            sig = rec.get("sig") or [None, None]
+            if listing is not None:
+                same = any(os.path.normcase(str(p)) == srt and int(t) == sig[1] for _, p, t in listing)
+            else:
+                try:
+                    st = os.stat(srt)
+                except OSError:
+                    continue
+                same = sig == [st.st_size, int(st.st_mtime)]
+            if same and (best is None or rec.get("when", "") > best.get("when", "")):
+                best = rec
+        return self.WORDS[best["kind"]] if best else ""
 
 
 class LibraryView:

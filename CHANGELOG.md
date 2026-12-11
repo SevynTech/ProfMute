@@ -10,7 +10,9 @@
   up line by line and the clean subtitles come out in step. **Put the subtitles in step first
   (SubSync)** in Settings, on to start with; only for a subtitle file next to the movie, and not for
   FamilyCut's runs (FamilyCut puts the subtitles in step when it scans). The installer installs
-  SubSync when it is missing, and the uninstaller offers to remove it if ProfMute installed it.
+  SubSync when it is missing (with a desktop shortcut unless you untick it), and the uninstaller
+  offers to remove it if ProfMute installed it. A **SubSync** column in the list shows what SubSync
+  last made of each movie's subtitles ("In sync", "Fixed", ...), whoever ran it.
 
 - **A new main window: your movies and TV shows.** ProfMute now opens on a list of your Plex movie
   and TV libraries (set in **Plex libraries...**), the same list FamilyCut has: **Movies** or **TV

@@ -961,6 +961,7 @@ class App(ttk.Frame):
         self.separate = tk.BooleanVar(value=bool(settings.get("separate", True)))
         self.speak = tk.BooleanVar(value=bool(settings.get("speak", False)))
         self.have_subsync = profmute.find_subsync() is not None
+        self.synced = libraryview.SubSyncRecords()   # the SubSync column: what SubSync last did to the subtitles
         self.subsync = tk.BooleanVar(value=bool(settings.get("subsync", True)) and self.have_subsync)
         self.dry = tk.BooleanVar()
         self.dark = tk.BooleanVar(value=saved_dark())
@@ -988,7 +989,8 @@ class App(ttk.Frame):
         left.pack(side="left", fill="both", expand=True)
         self.view = libraryview.LibraryView(
             top, left, app="ProfMute", libraries=lambda: self.libraries, settings=(load_settings, save_settings),
-            columns=[("status", "Status", 150), ("subs", "Subtitles", 160)], status=self.row_status,
+            columns=[("status", "Status", 150), ("subs", "Subtitles", 160), ("synced", "SubSync", 75)],
+            status=self.row_status,
             filters=SHOW_ONLY, on_select=self.selection_changed, on_change=self.view_note)
         self.tree = self.view.tree
         Tooltip(self.tree, TIPS["list"])
@@ -1283,8 +1285,8 @@ class App(ttk.Frame):
             self.status.set(text or "Ready.")
 
     def row_status(self, kind, path):
-        """The Status and Subtitles of a row (kind: movie = a movie's folder; episode or file = the file). Read from
-        the folder listings the list has already made, so it never waits for the disk."""
+        """The Status, Subtitles and SubSync of a row (kind: movie = a movie's folder; episode or file = the file).
+        Read from the folder listings the list has already made, so it never waits for the disk."""
         key = os.path.normcase(str(path))
         if kind == "movie":
             listing = self.view.finder.lists.get(editions._key(path))
@@ -1302,7 +1304,8 @@ class App(ttk.Frame):
             names = {n.lower(): n for n, _, _ in listing}
             subs = next((names[s] for v in videos for s in (Path(v).stem.lower() + x for x in (".en.srt", ".eng.srt", ".srt"))
                          if s in names), "inside the movie, if any")
-        return {"status": self.states.get(key, ""), "subs": subs}
+        synced = "" if listing is None else self.synced.words(kind, path, listing)
+        return {"status": self.states.get(key, ""), "subs": subs, "synced": synced}
 
     def selection_changed(self):
         if self.fc:
