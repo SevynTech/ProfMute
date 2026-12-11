@@ -22,6 +22,7 @@ import json
 import os
 import queue
 import re
+import subprocess
 import threading
 import time
 import tkinter as tk
@@ -74,10 +75,10 @@ def day(found, edition):
     return time.strftime("%Y-%m-%d", time.localtime(hit[1])) if hit else ""
 
 
-def ask_stop(parent, title, message, waiting=0, dress=None):
-    """"Stop the running job" (under the queue, the same in ProfMute, FamilyCut and SubSync): -> "job" (only that job
-    stops; the queue goes on with the next), "all" (it and every job still waiting), or None (keep going). With
-    nothing waiting, only Stop and Keep going are offered. dress(window): the program's own touches (title bar)."""
+def ask_buttons(parent, title, message, buttons, keep, dress=None):
+    """A small question window centred on the program's: message, and a row of buttons [(text, answer)]. -> the
+    answer of the button pressed, or None (closed, Escape). keep: the answer of the button that has the focus (Enter).
+    dress(window): the program's own touches (title bar). Used by ask_stop and ask_reminder."""
     win = tk.Toplevel(parent)
     win.title(title)
     win.transient(parent)
@@ -90,17 +91,16 @@ def ask_stop(parent, title, message, waiting=0, dress=None):
     ttk.Label(box, text=message, wraplength=460, justify="left").pack(anchor="w")
     row = ttk.Frame(box)
     row.pack(anchor="e", pady=(14, 0))
-    answer = []
+    answer, focus = [], None
 
     def pick(a):
         answer.append(a)
         win.destroy()
-    ttk.Button(row, text="Stop this job" if waiting else "Stop it", command=lambda: pick("job")).pack(side="left")
-    if waiting:
-        ttk.Button(row, text=f"Stop the whole queue ({waiting} more waiting)",
-                   command=lambda: pick("all")).pack(side="left", padx=(6, 0))
-    keep = ttk.Button(row, text="Keep going", command=win.destroy)
-    keep.pack(side="left", padx=(6, 0))
+    for n, (text, a) in enumerate(buttons):
+        b = ttk.Button(row, text=text, command=lambda a=a: pick(a))
+        b.pack(side="left", padx=(6 if n else 0, 0))
+        if a == keep:
+            focus = b
     win.bind("<Escape>", lambda e: win.destroy())
     win.update_idletasks()
     top = parent.winfo_toplevel()
@@ -109,10 +109,79 @@ def ask_stop(parent, title, message, waiting=0, dress=None):
     win.geometry(f"+{x}+{y}")
     if dress:
         dress(win)
-    keep.focus_set()                     # Enter keeps going: stopping takes a deliberate click
+    if focus:
+        focus.focus_set()
     win.grab_set()
     parent.wait_window(win)
     return answer[0] if answer else None
+
+
+def ask_stop(parent, title, message, waiting=0, dress=None):
+    """"Stop the running job" (under the queue, the same in ProfMute, FamilyCut and SubSync): -> "job" (only that job
+    stops; the queue goes on with the next), "all" (it and every job still waiting), or None (keep going). With
+    nothing waiting, only Stop and Keep going are offered. Enter keeps going: stopping takes a deliberate click."""
+    buttons = [("Stop this job" if waiting else "Stop it", "job")]
+    if waiting:
+        buttons.append((f"Stop the whole queue ({waiting} more waiting)", "all"))
+    answer = ask_buttons(parent, title, message, buttons + [("Keep going", "keep")], "keep", dress)
+    return None if answer == "keep" else answer
+
+
+# ---------------------------------------------------------------- shutting the PC down when the queue is done
+SHUTDOWN_WAIT = 120             # seconds of notice: "shutdown -a" in a command prompt stops it
+
+
+def shut_down(app):
+    """Shut the PC down in two minutes (Windows shows the notice; "shutdown -a" stops it)."""
+    subprocess.run(["shutdown", "-s", "-t", str(SHUTDOWN_WAIT), "-c", f"{app} is done for now and shuts the PC down."],
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def ask_reminder(parent, title, message, dress=None):
+    """At the start after the PC was shut down with work waiting for you (Shut down the PC... in ProfMute or
+    FamilyCut): -> "now" (carry on with it), "later" (ask again next start) or "forget" (no more reminders; nothing
+    saved is deleted)."""
+    return ask_buttons(parent, title, message, [("Carry on now", "now"), ("Remind me next time", "later"),
+                                                ("Don't remind me", "forget")], "now", dress) or "later"
+
+
+class Tooltip:
+    """A short explanation that appears while the mouse rests on a widget (the same yellow note in all three
+    programs). Placed below the widget, or above it when there is no room below."""
+    def __init__(self, widget, text):
+        self.widget, self.text, self.tip, self.timer = widget, text, None, None
+        widget.tooltip = self
+        widget.bind("<Enter>", lambda e: self.schedule(), add="+")
+        widget.bind("<Leave>", lambda e: self.hide(), add="+")
+        widget.bind("<ButtonPress>", lambda e: self.hide(), add="+")
+        widget.bind("<Destroy>", lambda e: self.hide(), add="+")
+
+    def schedule(self):
+        self.hide()
+        self.timer = self.widget.after(500, self.show)
+
+    def show(self):
+        w = self.widget
+        self.tip = tk.Toplevel(w)
+        self.tip.wm_overrideredirect(True)
+        tk.Label(self.tip, text=self.text, justify="left", wraplength=380, padx=10, pady=8, relief="solid",
+                 borderwidth=1, background="#fffbe6", foreground="#1e1e1e").pack()
+        self.tip.update_idletasks()
+        x, y = w.winfo_rootx() + 20, w.winfo_rooty() + w.winfo_height() + 6
+        if y + self.tip.winfo_reqheight() > w.winfo_screenheight() - 40:      # no room below: above it
+            y = max(0, w.winfo_rooty() - self.tip.winfo_reqheight() - 6)
+        x = max(0, min(x, w.winfo_screenwidth() - self.tip.winfo_reqwidth() - 8))
+        self.tip.wm_geometry(f"+{x}+{y}")
+
+    def hide(self):
+        try:
+            if self.timer:
+                self.widget.after_cancel(self.timer)
+            if self.tip:
+                self.tip.destroy()
+        except tk.TclError:
+            pass  # the widget went away with its window
+        self.timer = self.tip = None
 
 
 class SubSyncRecords:

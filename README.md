@@ -49,6 +49,11 @@ language** (ProfMute), then **Make** the FamilyCut Edition.
   every movie showing.
 - The same queue under the list: **Remove** takes out jobs that have not started, and **Stop the running job**
   stops the one running. It asks whether to stop just that job (the queue goes on with the next) or the whole queue.
+- The same **Shut down the PC when the queue is done** box under the queue. Windows gives two minutes' notice
+  (`shutdown -a` stops it). ProfMute shuts down once everything it can do without you is done: if questions or
+  transcripts are waiting for you, it saves where it is, and the next time you start ProfMute (or FamilyCut, for
+  its movies) it reminds you and offers to carry on. Nothing is lost if you skip the reminder. Rest the mouse on the
+  box for the whole story.
 - Their lists show each other's work. FamilyCut's and ProfMute's lists both have a column for each program's
   editions, and a **SubSync** column with what SubSync last made of each movie's subtitles, whichever program ran it.
 - Settings are typed in once. Until you set its own, FamilyCut uses ProfMute's Plex libraries, Plex server and ntfy
@@ -209,8 +214,19 @@ questions, pick the same movies and start again later: the movies are not listen
 only the questions you have not answered come back. The saved analyses are kept in a `review` folder
 next to ProfMute until each ProfMute Edition is written (ones never used are removed after a month).
 
+**Shut down the PC when the queue is done** (under the queue) fits this: tick it, start a big run
+at night, and once every movie has been listened to the PC shuts down instead of waiting for your
+answers (Windows gives two minutes' notice; `shutdown -a` stops it). If nothing needs you (no
+questions, no transcripts), the ProfMute Editions are written first. The next time you start
+ProfMute, it reminds you of the movies waiting for you: **Carry on now** starts them again
+(not listened to again; only the questions come, then the transcripts, then the writing), **Remind
+me next time**, or **Don't remind me** (only the reminder goes; pick the same movies and press
+Start whenever you like). For FamilyCut's movies, ProfMute closes instead and FamilyCut shuts the PC
+down after its own queue, and reminds you at its next start.
+
 Unticked, each movie is listened to, asked about and written before the next one starts, so the
-run waits for you at every movie with questions.
+run waits for you at every movie with questions (and a question keeps the PC on, even with Shut
+down the PC ticked).
 
 ### Where the ProfMute Editions go
 

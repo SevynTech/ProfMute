@@ -66,6 +66,12 @@
   whole run; during the questions and transcripts it asks before stopping them.
 - **A progress bar** above the queue, as in FamilyCut and SubSync: how far the movie being worked on is
   (its four steps and the progress inside each), then how many questions and transcripts are done.
+- **Shut down the PC when the queue is done**, under the queue, as in FamilyCut and SubSync. It shuts down once
+  everything that does not need you is done: after listening, when questions or transcripts are waiting, or when the
+  run is done. Every analysis is saved, and at the next start ProfMute reminds you of the movies waiting for you
+  (**Carry on now**, **Remind me next time**, **Don't remind me**); nothing is lost if you skip it. For FamilyCut's
+  movies, ProfMute closes and FamilyCut shuts the PC down after its own queue. The box explains it all when the
+  mouse rests on it.
 
 ## 1.7.0 - 2026-12-08
 

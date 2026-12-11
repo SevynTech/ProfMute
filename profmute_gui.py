@@ -30,6 +30,8 @@ ICON = HERE / "profmute.ico"
 WORDS = HERE / "words.txt"
 MODELS = HERE / "models.txt"
 VOICE_MODELS = HERE / "voice-models.txt"
+WAITING = HERE / "waiting.json"   # movies left waiting for you when ProfMute shut the PC down (the reminder)
+SHUT_DOWN_AFTER = 75      # exit code for FamilyCut: shut the PC down (after your queue); ProfMute stopped for that
 REVIEW = HERE / "review"   # a batch's saved analyses and their questions, between listening and writing
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
@@ -134,6 +136,37 @@ TIPS = {
     "cancel": "Stop the movie being worked on: the run goes on with the next one, or stop the whole run (you are "
               "asked which). During the questions or the transcripts it stops those; your answers so far are kept. A "
               "ProfMute Edition that was only half written is deleted. Your original movie is never touched.",
+    "shutdown": "Ticked, ProfMute shuts the PC down once it has done everything it can without you. Windows gives "
+                "two minutes' notice first (type shutdown -a in the Start menu's Run box, or a command prompt, to stop "
+                "it).\n\n"
+                "With \"Listen to every movie first\" on: every movie is listened to, and then the PC shuts down "
+                "instead of waiting for your answers or the transcripts. Each movie's analysis is saved the moment it "
+                "has been listened to, so nothing is lost. If nothing needs you (no questions, and no transcripts "
+                "to check), the ProfMute Editions are written first and the PC shuts down when the run is done. If you are there, stop the shutdown and "
+                "just answer: the questions are on the screen as usual.\n\n"
+                "The next time you start ProfMute, it reminds you of the movies waiting for you:\n"
+                "\u2022 Carry on now: those movies start again. They are not listened to again: only the questions "
+                "not answered yet are asked, then the transcripts, and then the ProfMute Editions are written.\n"
+                "\u2022 Remind me next time: nothing changes, you are asked again at the next start.\n"
+                "\u2022 Don't remind me: only the reminder goes. The saved analyses stay: pick the same movies and "
+                "press Start whenever you like, and ProfMute carries on where it stopped.\n\n"
+                "A saved analysis that is never used is removed after a month, and one made with other settings than "
+                "you have then is listened to again.\n\n"
+                "With \"Listen to every movie first\" off, the questions are asked while each movie is listened to, "
+                "and a question keeps the PC on until you answer it.\n\n"
+                "You can tick or untick this while ProfMute is working. It unticks itself once used.",
+    "shutdown_familycut": "Ticked, ProfMute stops once it has done everything it can without you: every movie "
+                "listened to, and each one's analysis saved the moment it was. Then it closes and FamilyCut shuts the "
+                "PC down, after anything waiting in its own queue. Windows gives two minutes' notice first (type "
+                "shutdown -a in the Start menu's Run box, or a command prompt, to stop it). With nothing to ask, the "
+                "transcripts still need you, so it stops before them.\n\n"
+                "The next time you start FamilyCut, it reminds you of the movies whose language is not checked yet:\n"
+                "\u2022 Carry on now: ProfMute opens with them; press Start. They are not listened to again: only the "
+                "questions not answered yet are asked, then the transcripts.\n"
+                "\u2022 Remind me next time: nothing changes, you are asked again at the next start.\n"
+                "\u2022 Don't remind me: only the reminder goes. Nothing heard or answered is lost: pick the movies "
+                "and press Clean the language whenever you like, and ProfMute carries on where it stopped.\n\n"
+                "You can tick or untick this while ProfMute is working.",
     "dark": "Switch the windows between dark and light colours.",
     "libraries": "Where your Plex movies and TV shows are, and where their editions should go. Once set, the list "
                  "shows your libraries, and every ProfMute Edition goes to the right editions library by itself: a "
@@ -346,6 +379,46 @@ def read_review(path):
         return None
 
 
+def read_waiting():
+    """The reminder: {"when", "movies": [{"movie", "srt", "root", "title"}]}, or None."""
+    try:
+        data = json.loads(WAITING.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) and data.get("movies") else None
+    except (OSError, ValueError):
+        return None
+
+
+def remember_waiting(jobs):
+    """The PC is shut down with these movies waiting for you (answers, transcripts): reminded at the next start."""
+    old = (read_waiting() or {}).get("movies", [])
+    new = [{"movie": j["movie"], "srt": j.get("srt") or "", "root": j.get("root") or "", "title": j["title"]}
+           for j in jobs]
+    keys = {os.path.normcase(m["movie"]) for m in new}
+    movies = [m for m in old if os.path.normcase(m["movie"]) not in keys] + new
+    try:
+        WAITING.write_text(json.dumps({"when": time.strftime("%Y-%m-%d %H:%M"), "movies": movies}, indent=1),
+                           encoding="utf-8")
+    except OSError:
+        pass
+
+
+def forget_waiting(movies=None):
+    """These movies (all: None) are not waiting any more: started again, or written."""
+    data = read_waiting()
+    if not data:
+        return
+    keys = None if movies is None else {os.path.normcase(str(m)) for m in movies}
+    left = [] if keys is None else [m for m in data["movies"] if os.path.normcase(m["movie"]) not in keys]
+    try:
+        if left:
+            if len(left) < len(data["movies"]):
+                WAITING.write_text(json.dumps(dict(data, movies=left), indent=1), encoding="utf-8")
+        else:
+            WAITING.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def open_questions(data):
     """The questions in a saved analysis still waiting for an answer: [("conflicts" | "unresolved", info), ...].
     An answer of "auto" (decide the rest by yourself) answers the ones after it too."""
@@ -373,36 +446,7 @@ def fits_screen(widget, geometry):
             and top - 20 <= y and y + 50 <= top + height)
 
 
-class Tooltip:
-    """A short explanation that appears while the mouse rests on a widget."""
-    def __init__(self, widget, text):
-        self.widget, self.text, self.tip, self.timer = widget, text, None, None
-        widget.tooltip = self
-        widget.bind("<Enter>", lambda e: self.schedule(), add="+")
-        widget.bind("<Leave>", lambda e: self.hide(), add="+")
-        widget.bind("<ButtonPress>", lambda e: self.hide(), add="+")
-        widget.bind("<Destroy>", lambda e: self.hide(), add="+")
-
-    def schedule(self):
-        self.hide()
-        self.timer = self.widget.after(500, self.show)
-
-    def show(self):
-        self.tip = tk.Toplevel(self.widget)
-        self.tip.wm_overrideredirect(True)
-        self.tip.wm_geometry(f"+{self.widget.winfo_rootx() + 20}+{self.widget.winfo_rooty() + self.widget.winfo_height() + 6}")
-        tk.Label(self.tip, text=self.text, justify="left", wraplength=380, padx=10, pady=8, relief="solid", borderwidth=1,
-                 background="#fffbe6", foreground="#1e1e1e").pack()
-
-    def hide(self):
-        try:
-            if self.timer:
-                self.widget.after_cancel(self.timer)
-            if self.tip:
-                self.tip.destroy()
-        except tk.TclError:
-            pass  # the widget went away with its window
-        self.timer = self.tip = None
+Tooltip = libraryview.Tooltip   # the same yellow note in all three programs
 
 
 HIDDEN = "\u200b"   # zero width: keeps the place of a word the transcript does not show
@@ -913,6 +957,7 @@ class App(ttk.Frame):
         self.linebuf = ""        # script output not yet known to be text or a question
         self.cancelled = False
         self.skip_job = False      # Stop the running job, this movie only: the run goes on with the next
+        self.exit_code = 0         # SHUT_DOWN_AFTER: closed for FamilyCut to shut the PC down
         self.step = None           # the script's step now, (k, of): "2/4 ..." (the progress bar)
         self.jobs = []           # movies still to run; each {"cmd", "out", "title", "movie", "batch" (from the list)}
         self.job = None          # the one running now
@@ -1054,6 +1099,12 @@ class App(ttk.Frame):
         ttk.Label(right, textvariable=self.status, wraplength=410, justify="left").pack(anchor="w")
 
         ttk.Label(right, text="Queue", style="Head.TLabel").pack(anchor="w", pady=(12, 4))
+        self.shutdown = tk.BooleanVar(value=False)    # not one of self.inputs: it can be ticked while working
+        self.shutdown_box = ttk.Checkbutton(right, text="Shut down the PC when the queue is done",
+                                            variable=self.shutdown)
+        if not self.fc or self.fc.get("can_shut_down"):   # (not for FamilyCut's review screen: you are there)
+            self.shutdown_box.pack(side="bottom", anchor="w", pady=(8, 0))
+        Tooltip(self.shutdown_box, TIPS["shutdown_familycut" if self.fc else "shutdown"])
         qb = ttk.Frame(right)
         qb.pack(side="bottom", anchor="w", pady=(6, 0))
         self.remove_btn = ttk.Button(qb, text="Remove", command=self.remove_from_queue)
@@ -1556,7 +1607,10 @@ class App(ttk.Frame):
         self.status.set("Done. Back to FamilyCut.")
         self.jobs, self.job, self.later = [], None, None
         self.set_running(False)
-        if not left:
+        if self.shutdown.get() and self.fc.get("can_shut_down"):
+            self.exit_code = SHUT_DOWN_AFTER        # FamilyCut shuts the PC down (after its queue)
+            self.root.after(1200, self.close)
+        elif not left:
             self.root.after(1200, self.close)
 
     def row(self, parent, r, label, var, browse, hint=None, tip=None):
@@ -1903,8 +1957,13 @@ class App(ttk.Frame):
             self.root.configure(cursor="")
         if not picked:
             return messagebox.showerror("ProfMute", "No movie file was found in what is picked.")
+        self.start_picked(picked)
+
+    def start_picked(self, picked):
+        """Start (or add to the run going now) these movies [(movie, subtitle, root)]."""
         if self.running:
             return self.add_to_run(picked)
+        forget_waiting(m for m, _, _ in picked)         # (back to them: no reminder; a new one if shut down again)
         built = self.batch_jobs(picked)
         if not built:
             return
@@ -1984,7 +2043,8 @@ class App(ttk.Frame):
                 cmd = self.command(movie) + shared + (["--srt", srt] if srt else []) + \
                       (["--log-dir", str(out.parent)] if log_beside else [])
                 jobs.append({"cmd": cmd if dry else cmd + ["--out", str(out)], "out": str(out),
-                             "title": movie.name, "batch": True, "movie": str(movie)})
+                             "title": movie.name, "batch": True, "movie": str(movie), "srt": srt,
+                             "root": str(root) if root else ""})
                 self.mark(movie, "Waiting")
                 continue
             skipped += 1
@@ -2282,7 +2342,9 @@ class App(ttk.Frame):
         self.question_n, self.question_total = 0, len(self.questions)
         self.review_history, self.review_previous = [], {}   # answered: (question, answer, answered with it, number)
         if not self.questions:
-            return self.transcript_round()
+            return self.transcript_round(after_listening=True)
+        if self.waiting_point([q[0] for q in self.questions]):
+            return
         movies = len({id(q[0]) for q in self.questions})
         self.write(f"\n===== {self.question_total} question(s) about {movies} movie(s): waiting for you =====\n")
         for j in {id(q[0]): q[0] for q in self.questions}.values():
@@ -2330,12 +2392,15 @@ class App(ttk.Frame):
         self.job_row(job, "Waiting for your answers")
         self.next_question()
 
-    def transcript_round(self):
-        """After the questions: each movie's transcript, to check and change before it is written."""
+    def transcript_round(self, after_listening=False):
+        """After the questions: each movie's transcript, to check and change before it is written. after_listening:
+        straight after listening (no questions), so maybe nobody is there (Shut down the PC...)."""
         self.reviewing = None
         self.transcripts = [j for j in self.later if j.get("listened") and self.later_transcript
                             and (self.fc or not (read_review(j["review"]) or {}).get("transcript_done"))]
         self.transcript_total = len(self.transcripts)
+        if self.transcripts and after_listening and self.waiting_point(self.transcripts):
+            return
         if self.transcripts:
             self.write(f"\n===== {len(self.transcripts)} transcript(s) to review: waiting for you =====\n")
             for j in self.transcripts:
@@ -2380,6 +2445,44 @@ class App(ttk.Frame):
             return self.batch_done()
         self.write("\n===== Writing the ProfMute Editions =====\n")
         self.run_jobs(jobs, fresh=False)
+
+    def waiting_point(self, waiting):
+        """Everything that can be done without you is done and these movies wait for your answers or transcripts.
+        With "Shut down the PC..." ticked: for FamilyCut, ProfMute closes and FamilyCut shuts the PC down -> True;
+        otherwise the PC shuts down with a reminder for the next start, and the questions are shown as usual (stop the
+        shutdown and answer) -> False."""
+        if not self.shutdown.get():
+            return False
+        if self.fc:
+            self.hand_over_shutdown()
+            return True
+        remember_waiting({id(j): j for j in waiting + self.queued}.values())
+        why = (f"{len({id(j) for j in waiting})} movie(s) wait for you; ProfMute reminds you of them when you start "
+               "it next.")
+        self.shut_down_now(why)
+        self.tell("waiting", "ProfMute shuts the PC down", why, tags=("zzz",))
+        self.wait_told = True                       # (this was the "waiting for you" notification)
+        return False
+
+    def shut_down_now(self, why):
+        """Shut the PC down in two minutes (FamilyCut's and SubSync's queues do it the same way)."""
+        self.shutdown.set(False)
+        libraryview.shut_down("ProfMute")
+        self.write(f"\n===== The PC shuts down in 2 minutes (shutdown -a stops that). {why} =====\n")
+
+    def hand_over_shutdown(self):
+        """FamilyCut's movies, with "Shut down the PC..." ticked: ProfMute closes; FamilyCut runs what waits in its
+        queue, shuts the PC down, and at its next start reminds you of the movies not done (their analyses and
+        answers are kept in its work folder)."""
+        self.close_ask()
+        self.reviewing, self.questions, self.later, self.transcripts = None, [], None, []
+        self.jobs, self.job = [], None
+        self.status.set("Everything that can be done without you is done. Closing: FamilyCut shuts the PC down and "
+                        "reminds you next time.")
+        self.write(f"\n===== {self.status.get()} =====\n")
+        self.set_running(False)
+        self.exit_code = SHUT_DOWN_AFTER
+        self.root.after(1500, self.close)
 
     def stop_review(self):
         """Stopped during the question round or the transcripts: the answers and reviewed transcripts so far stay
@@ -2457,6 +2560,8 @@ class App(ttk.Frame):
             self.results[outcome] += 1
         if outcome == "done" and not listening and not self.dry.get():   # a ProfMute Edition was written
             self.view.refresh(job["movie"])
+            if not self.fc:
+                forget_waiting([job["movie"]])
         if batch and not listening and outcome == "done":
             self.tell("each", f"Done: {job['title']}", row + ".", tags=("white_check_mark",))
         elif batch and outcome == "failed":
@@ -2476,6 +2581,8 @@ class App(ttk.Frame):
                          "failed": "Something went wrong - see the messages below."}[outcome])
         self.jobs, self.job = [], None
         self.set_running(False)
+        if outcome in ("done", "failed") and self.shutdown.get() and not self.fc:
+            self.shut_down_now("ProfMute is done.")
         threading.Thread(target=self.fetch_models, daemon=True).start()   # a model may have been downloaded just now
 
     def batch_done(self):
@@ -2498,7 +2605,34 @@ class App(ttk.Frame):
                       notify.HIGH if r["failed"] else notify.NORMAL, ("tada",))
         self.jobs, self.job, self.later = [], None, None
         self.set_running(False)
+        if not self.cancelled and not self.fc and self.shutdown.get():
+            self.shut_down_now("ProfMute's run is done.")
         threading.Thread(target=self.fetch_models, daemon=True).start()   # a model may have been downloaded just now
+
+    def remind_waiting(self):
+        """At the start: the movies left waiting for you when ProfMute last shut the PC down (Shut down the PC...)."""
+        data = read_waiting()
+        movies = [m for m in (data or {}).get("movies", []) if os.path.isfile(m.get("movie", ""))]
+        if not movies:
+            return forget_waiting()
+        names = "\n".join(f"    {m['title']}" for m in movies[:12]) + ("\n    ..." if len(movies) > 12 else "")
+        answer = libraryview.ask_reminder(self.root, "ProfMute", (
+            f"When ProfMute shut the PC down ({data.get('when', 'last time')}), "
+            + ("this movie was" if len(movies) == 1 else f"these {len(movies)} movies were")
+            + f" waiting for you:\n\n{names}\n\n"
+            + ("It was listened to and its analysis saved. Carry on now starts it again: it is not listened to "
+               if len(movies) == 1 else
+               "Each was listened to and its analysis saved. Carry on now starts them again: they are not listened to ")
+            + "again, only the questions not answered yet are asked, then the transcripts, and then the ProfMute "
+            + ("Edition is written" if len(movies) == 1 else "Editions are written") + ".\n\n"
+            "Don't remind me only drops this reminder: nothing saved is deleted, and picking the same "
+            + ("movie" if len(movies) == 1 else "movies") + " and pressing Start carries on just the same."),
+            dress=self.title_bar)
+        if answer == "forget":
+            forget_waiting()
+        elif answer == "now":
+            self.start_picked([(Path(m["movie"]), m.get("srt") or "", Path(m["root"]) if m.get("root") else None)
+                               for m in movies])
 
     def set_running(self, running):
         self.running = running
@@ -2599,7 +2733,10 @@ def main():
     app = App(root, familycut)
     app.pack(fill="both", expand=True)
     app.restore_layout()
+    if not familycut:
+        root.after(400, app.remind_waiting)
     root.mainloop()
+    sys.exit(app.exit_code)
 
 
 if __name__ == "__main__":
