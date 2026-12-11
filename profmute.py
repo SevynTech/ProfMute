@@ -533,6 +533,9 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
                  f"file of about {need / 1e9:.1f} GB plus the ProfMute Edition itself, and only {free / 1e9:.1f} GB is free.")
 
     tmp = work_folder(out.parent)
+    # written beside it as "<name>.part" and put in its place only once complete: a ProfMute Edition being written
+    # again (Change and write again, or made again) stays as it was if the writing stops or fails
+    part = out.with_name(out.name + ".part")
     try:
         raw = os.path.join(tmp, "audio.raw")
         run([FFMPEG, "-y", "-i", str(src), "-map", f"0:a:{audio_index}", "-af", "aresample=async=1:first_pts=0",
@@ -577,7 +580,8 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
 
         if sound_only:
             cmd = [FFMPEG, "-y", "-f", fmt, "-ar", str(rate)] + (["-ch_layout", layout] if names else ["-ac", str(channels)])
-            run(cmd + ["-i", raw, "-map", "0:a:0", "-c:a", "flac", str(out)])
+            run(cmd + ["-i", raw, "-map", "0:a:0", "-c:a", "flac", "-f", "matroska", str(part)])
+            os.replace(part, out)
             return how
         # every stream of the movie in its own order, the cleaned track taken from the edited file instead
         position = next(i for i, s in enumerate(streams) if s is track)
@@ -591,10 +595,12 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
             cmd += [f"-map_metadata:s:{i}", f"0:s:{s['index']}"]
         flags = "+".join(k for k, v in (track.get("disposition") or {}).items() if v == 1) or "0"
         cmd += ["-map_metadata", "0", "-map_chapters", "0", "-c", "copy", f"-disposition:a:{audio_index}", flags,
-                f"-c:a:{audio_index}", "aac", f"-b:a:{audio_index}", "384k", str(out)]
+                f"-c:a:{audio_index}", "aac", f"-b:a:{audio_index}", "384k", "-f", "matroska", str(part)]
         run(cmd)
+        os.replace(part, out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+        part.unlink(missing_ok=True)          # stopped or failed: the half-written file goes, the edition stays
     return how
 
 

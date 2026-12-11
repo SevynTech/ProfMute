@@ -80,6 +80,9 @@
   (**Carry on now**, **Remind me next time**, **Don't remind me**); nothing is lost if you skip it. For FamilyCut's
   movies, ProfMute closes and FamilyCut shuts the PC down after its own queue. The box explains it all when the
   mouse rests on it.
+- **A ProfMute Edition is put in place only once it is complete.** It is written beside it as
+  `<edition>.mkv.part` first, so stopping (or a failure) while one is written again, by Change and write again or
+  by making it again, leaves the edition you had as it was; before, it was deleted with the unfinished file.
 
 ## 1.7.0 - 2026-12-08
 

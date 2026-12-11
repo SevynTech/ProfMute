@@ -136,7 +136,8 @@ TIPS = {
               "that is finished is only taken off this list.",
     "cancel": "Stop the movie being worked on: the run goes on with the next one, or stop the whole run (you are "
               "asked which). During the questions or the transcripts it stops those; your answers so far are kept. A "
-              "ProfMute Edition that was only half written is deleted. Your original movie is never touched.",
+              "ProfMute Edition that was only half written is deleted (one being written again stays as it was). Your "
+              "original movie is never touched.",
     "shutdown": "Ticked, ProfMute shuts the PC down once it has done everything it can without you. Windows gives "
                 "two minutes' notice first (type shutdown -a in the Start menu's Run box, or a command prompt, to stop "
                 "it).\n\n"
@@ -2459,8 +2460,8 @@ class App(ttk.Frame):
                     batch = f"[{self.job_n}/{self.job_total}] " if self.job and self.job.get("batch") else ""
                     batch = {1: "Listening ", 3: "Writing "}.get((self.job or {}).get("round"), "") + batch
                     self.status.set(batch + part.strip())
-                    if part.startswith("4/4") and self.job:
-                        self.writing = self.job["out"]
+                    if part.startswith("4/4") and self.job:   # written as "<edition>.part", put in place when done
+                        self.writing = self.job["out"] + ".part"
                 found = re.match(r"Found (\d+) spots", part)
                 if found:
                     self.found = int(found.group(1))
@@ -2935,7 +2936,7 @@ class App(ttk.Frame):
             waiting = len(self.jobs) + len(self.queued or [])
             what = libraryview.ask_stop(
                 self.root, "ProfMute", f"Stop {self.job['title']}? A ProfMute Edition that was only half written is "
-                "deleted. Your original movie is never touched.", waiting, dress=self.title_bar)
+                "deleted; one being written again stays as it was. Your original movie is never touched.", waiting, dress=self.title_bar)
             if not what or not self.proc:
                 return
             if what == "all" or not waiting:
