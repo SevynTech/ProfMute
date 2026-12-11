@@ -238,7 +238,13 @@ right-click to say another word, and press **Write it again**. The edition is wr
 your changes in a few minutes, without listening to the movie again. Making an edition again from
 the list (untick "Skip movies that already have a ProfMute Edition") does not listen again either,
 and keeps your answers, unless the movie file or the listening settings have changed. Editions
-made before this version listen once more the first time they are made again.
+made before this version listen once more the first time they are made again. If you stop or a
+write fails partway, the edition you had stays as it was.
+
+To start a movie over, pick it and press **Forget what it heard...** (under the Start button), as
+FamilyCut's **Forget the scan...**: what ProfMute heard and your answers are deleted, so making the
+edition again listens again and asks you again. The movie and its ProfMute Edition are not touched,
+and **Review...** still works from the log.
 
 ### Options
 

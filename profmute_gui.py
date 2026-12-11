@@ -172,6 +172,10 @@ TIPS = {
     "review": "Look over your choices in the picked movie's ProfMute Edition (as FamilyCut's review screen): every "
               "word muted or said differently, and every one left in, with why, and hear each spot in the ProfMute "
               "Edition or the original. Double-clicking a movie does the same.",
+    "forget": "Delete what ProfMute heard in the picked movies, with your answers (as FamilyCut's Forget the scan): "
+              "making the ProfMute Edition again then listens again and asks you again. Use it to start a movie over. "
+              "The movies and their ProfMute Editions are not touched, and Review... still shows the choices in an "
+              "edition, but Change and write again needs what it heard.",
     "dark": "Switch the windows between dark and light colours.",
     "libraries": "Where your Plex movies and TV shows are, and where their editions should go. Once set, the list "
                  "shows your libraries, and every ProfMute Edition goes to the right editions library by itself: a "
@@ -1303,6 +1307,12 @@ class App(ttk.Frame):
         if not self.fc:
             self.review_btn.pack(side="left", padx=(8, 0))
         Tooltip(self.review_btn, TIPS["review"])
+        acts2 = ttk.Frame(right)                          # a second row, as FamilyCut's Forget the scan
+        self.forget_btn = ttk.Button(acts2, text="Forget what it heard...", command=self.forget_heard)
+        if not self.fc:                                   # (FamilyCut's movies: FamilyCut's Forget the scan does it)
+            acts2.pack(anchor="w", pady=(6, 0))
+            self.forget_btn.pack(side="left")
+        Tooltip(self.forget_btn, TIPS["forget"])
 
         ttk.Label(right, text="This run", style="Head.TLabel").pack(anchor="w", pady=(14, 4))
         run_options = [
@@ -1625,6 +1635,7 @@ class App(ttk.Frame):
             b.state(["!disabled"] if one and not running else ["disabled"])
         self.start_btn.state(["!disabled"] if items else ["disabled"])   # while running: adds to the run
         self.review_btn.state(["!disabled"] if len(items) == 1 and one else ["disabled"])
+        self.forget_btn.state(["!disabled"] if items else ["disabled"])
         self.start_btn.configure(text="Add to this run" if running else "Make the ProfMute Edition")
 
     def review_choices(self):
@@ -1649,6 +1660,50 @@ class App(ttk.Frame):
             ChoicesReview(self, movie, edition, log, item)
         except OSError as e:
             messagebox.showerror("ProfMute", f"The log could not be read:\n{e}")
+
+    def forget_heard(self):
+        """The picked movies' saved analyses deleted (what ProfMute heard, with the answers and the question clips), so
+        making the ProfMute Edition again listens again and asks again. The movies and their editions are not touched."""
+        picked = self.view.selected()
+        if not picked:
+            return messagebox.showinfo("ProfMute", "Pick a movie in the list first.")
+        heard = {}                                        # the movie file (as saved with it) -> its analyses
+        for f in REVIEW.glob("*.json") if REVIEW.is_dir() else ():
+            state = read_review(f) or {}
+            movie = state.get("movie") or (state.get("settings") or {}).get("movie") or {}
+            if movie.get("path"):
+                heard.setdefault(movie["path"], []).append(f)
+        busy = {os.path.normcase(str(j["movie"])) for j in self.run_movies() if j.get("movie")}
+        notes, ok = [], []
+        for _, m in picked:
+            try:
+                files = heard.get(os.path.normcase(str(Path(m).resolve())), [])
+            except OSError:
+                files = []
+            if not files:
+                continue
+            if os.path.normcase(str(m)) in busy:
+                notes.append(f"{m.name}: it is in this run")
+            else:
+                ok.append((m, files))
+        if notes:
+            messagebox.showinfo("ProfMute", "Left out:\n" + "\n".join(notes))
+        if not ok:
+            if not notes:
+                messagebox.showinfo("ProfMute", "ProfMute has kept nothing it heard in the picked movies.")
+            return
+        one = len(ok) == 1
+        names = "\n".join(f"   {m.stem}" for m, _ in ok[:12]) + (f"\n   and {len(ok) - 12} more" if len(ok) > 12 else "")
+        if not messagebox.askyesno("ProfMute", f"Forget what ProfMute heard in {'this movie' if one else f'these {len(ok)} movies'}?"
+                                   f"\n\n{names}\n\nWhat it heard and your answers are deleted, so making the ProfMute "
+                                   "Edition again listens again and asks you again. The movies themselves and any "
+                                   "ProfMute Edition already made are not touched.", icon="warning", default="no"):
+            return
+        for m, files in ok:
+            for f in files:
+                profmute.drop_review(str(f))
+            self.write(f"What ProfMute heard is forgotten: {m.name}\n")
+        forget_waiting(m for m, _ in ok)                  # no reminder about them either
 
     def write_again(self, movie, edition, kept, item=None):
         """Change and write again (the review screen): the ProfMute Edition written again from its kept analysis,

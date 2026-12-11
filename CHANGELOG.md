@@ -73,6 +73,9 @@
   the transcript as the edition has it; change words, and the edition is written again in minutes without listening.
   Making an edition again from the list does not listen again either, and keeps your answers (unless the movie file
   or the listening settings changed). A saved analysis now also checks the movie file has not changed.
+- **Forget what it heard...**, under the Start button, as FamilyCut's Forget the scan: the picked movies' saved
+  analyses and answers are deleted, so making the edition again listens again and asks again. The movies and their
+  editions are not touched.
 - **NVIDIA's libraries are stored once** when ProfMute and SubSync are both installed: the files that are the same in both (about 2 GB) become one file with two names (hard links), so either program can still be uninstalled on its own.
 - **Shut down the PC when the queue is done**, under the queue, as in FamilyCut and SubSync. It shuts down once
   everything that does not need you is done: after listening, when questions or transcripts are waiting, or when the
