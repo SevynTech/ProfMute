@@ -118,6 +118,7 @@ static class Launcher
         if (code == 0 && File.Exists(python))
         {
             File.WriteAllText(Marker(dir), "The first-time download finished. Delete the .venv folder to do it again.\r\n");
+            ShareLibraries(dir);
             return true;
         }
         if (ask)
@@ -126,6 +127,69 @@ static class Launcher
                             "(not inside Program Files), then start ProfMute again.",
                             Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
         return false;
+    }
+
+    // ProfMute and SubSync both use NVIDIA's libraries for Whisper (about 2 GB). Each one's setup downloads its own,
+    // so each works alone; afterwards every big library file that is the very same, byte for byte, as the other
+    // program's is made one file with two names (a hard link): the space is used once, and uninstalling either
+    // program still leaves the other its copy. A file that differs (another version) stays a copy of its own.
+    // The same in ProfMute's and SubSync's launchers.
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateHardLink(string newName, string existing, IntPtr security);
+
+    static void ShareLibraries(string dir)
+    {
+        try
+        {
+            string mine = Path.Combine(dir, ".venv", "Lib", "site-packages");
+            string programs = Path.GetDirectoryName(Path.GetFullPath(dir).TrimEnd('\\'));
+            foreach (string other in new[] { "ProfMute", "SubSync" })
+            {
+                string theirs = Path.Combine(programs, other, ".venv", "Lib", "site-packages");
+                if (!Directory.Exists(mine) || !Directory.Exists(theirs) ||
+                    string.Equals(Path.GetFullPath(theirs), Path.GetFullPath(mine), StringComparison.OrdinalIgnoreCase))
+                    continue;
+                foreach (string file in Directory.GetFiles(mine, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        long size = new FileInfo(file).Length;
+                        string twin = Path.Combine(theirs, file.Substring(mine.Length + 1));
+                        if (size < 1000000 || !File.Exists(twin) || new FileInfo(twin).Length != size || !SameBytes(file, twin))
+                            continue;
+                        string link = file + ".sharing";
+                        if (File.Exists(link))
+                            File.Delete(link);
+                        if (!CreateHardLink(link, twin, IntPtr.Zero))
+                            continue;
+                        File.Delete(file);
+                        File.Move(link, file);
+                    }
+                    catch (Exception) { }   // a file in use or not allowed: it stays a copy of its own
+                }
+            }
+        }
+        catch (Exception) { }               // only a saving of space: never a reason for setup to fail
+    }
+
+    static bool SameBytes(string a, string b)
+    {
+        using (var fa = File.OpenRead(a))
+        using (var fb = File.OpenRead(b))
+        {
+            byte[] ba = new byte[1 << 20], bb = new byte[1 << 20];
+            while (true)
+            {
+                int na = fa.Read(ba, 0, ba.Length), nb = fb.Read(bb, 0, bb.Length);
+                if (na != nb)
+                    return false;
+                if (na == 0)
+                    return true;
+                for (int i = 0; i < na; i++)
+                    if (ba[i] != bb[i])
+                        return false;
+            }
+        }
     }
 
     static string FindOnPath(string name)
