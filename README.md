@@ -228,6 +228,18 @@ Unticked, each movie is listened to, asked about and written before the next one
 run waits for you at every movie with questions (and a question keeps the PC on, even with Shut
 down the PC ticked).
 
+### Reviewing your choices
+
+Pick a movie that has a ProfMute Edition and press **Review...** next to the Start button (or
+double-click the movie), as in FamilyCut's review screen. Every word that was muted, or said
+differently with **Speak a clean word**, and every one left in, is listed with its time and why:
+on your word list, found on a second listen, your answer to a question, your change in the
+transcript. Pick a spot and press **Hear it in the ProfMute Edition** (or Space, or double-click)
+to check how it turned out, or **Hear the original** for the same moment in your movie. **Show**
+narrows the list to what was left in, what was said differently, or your own choices. It is read
+from the edition's log, so it works for every ProfMute Edition that still has its log, the ones
+made before this version too.
+
 ### Where the ProfMute Editions go
 
 Each ProfMute Edition goes to your editions library (see [Plex libraries](#plex-libraries)) unless

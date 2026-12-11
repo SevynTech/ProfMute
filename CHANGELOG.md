@@ -66,6 +66,9 @@
   whole run; during the questions and transcripts it asks before stopping them.
 - **A progress bar** above the queue, as in FamilyCut and SubSync: how far the movie being worked on is
   (its four steps and the progress inside each), then how many questions and transcripts are done.
+- **Review your choices** in a ProfMute Edition already made (**Review...**, or double-click the movie), as in
+  FamilyCut's review screen: every word muted, said differently or left in, with why, and each spot to hear in the
+  ProfMute Edition or the original. Read from the edition's log, so older editions can be reviewed too.
 - **NVIDIA's libraries are stored once** when ProfMute and SubSync are both installed: the files that are the same in both (about 2 GB) become one file with two names (hard links), so either program can still be uninstalled on its own.
 - **Shut down the PC when the queue is done**, under the queue, as in FamilyCut and SubSync. It shuts down once
   everything that does not need you is done: after listening, when questions or transcripts are waiting, or when the

@@ -167,6 +167,9 @@ TIPS = {
                 "\u2022 Don't remind me: only the reminder goes. Nothing heard or answered is lost: pick the movies "
                 "and press Clean the language whenever you like, and ProfMute carries on where it stopped.\n\n"
                 "You can tick or untick this while ProfMute is working.",
+    "review": "Look over your choices in the picked movie's ProfMute Edition (as FamilyCut's review screen): every "
+              "word muted or said differently, and every one left in, with why, and hear each spot in the ProfMute "
+              "Edition or the original. Double-clicking a movie does the same.",
     "dark": "Switch the windows between dark and light colours.",
     "libraries": "Where your Plex movies and TV shows are, and where their editions should go. Once set, the list "
                  "shows your libraries, and every ProfMute Edition goes to the right editions library by itself: a "
@@ -417,6 +420,85 @@ def forget_waiting(movies=None):
             WAITING.unlink(missing_ok=True)
     except OSError:
         pass
+
+
+STAMP = re.compile(r"^(\d+):(\d\d):(\d\d(?:\.\d+)?)\s+(.*)$")
+LOG_NOTES = {"pass 2": "found when the line was listened to again",
+             "subtitle hint": "the subtitles have the word here",
+             "also front left/right": "also muted in the front left and right speakers",
+             "conflict: you chose to mute": "heard, not in the subtitles: you chose to mute it",
+             "you picked it in the transcript": "you picked it in the transcript"}
+
+
+def seconds(h, m, sec):
+    return int(h) * 3600 + int(m) * 60 + float(sec)
+
+
+def read_log(path):
+    """A ProfMute Edition's log (<movie>.profmute.txt), as the review screen shows it -> (rows, facts). rows, by time:
+    {"t", "length", "words", "result" (Muted / Said "x" / Left in), "why", "mine" (you chose it)}; facts: the lines at
+    the end (word list, model, subtitles, padding...). Every log ProfMute has written can be read."""
+    rows, facts, section = [], [], "muted"
+    spoken = {}
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.rstrip()
+        if not line:
+            if section == "muted" and rows:
+                section = None
+            continue
+        head = line.split(" - ")[0]
+        if head in ("CONFLICTS", "UNRESOLVED", "TRANSCRIPT", "SPOKEN"):
+            section = head
+            continue
+        m = STAMP.match(line)
+        if not m:
+            if section in (None, "muted") or not line.startswith(" "):
+                facts.append(line)
+                section = None if section == "muted" else section
+            continue
+        t, rest = seconds(*m.groups()[:3]), m.group(4)
+        if section == "muted":
+            m2 = re.match(r"^([\d.]+)s\s+(.*?)(?:\s+\[(.*)\])?$", rest)
+            if not m2:
+                continue
+            notes = [n.strip() for n in (m2.group(3) or "").split(",") if n.strip()]
+            mine = any("you chose" in n or "you picked" in n for n in notes)
+            why = "; ".join(LOG_NOTES.get(n, n) for n in notes) or "on your word list"
+            rows.append({"t": t, "length": float(m2.group(1)), "words": m2.group(2), "result": "Muted",
+                         "why": why, "mine": mine})
+        elif section in ("CONFLICTS", "UNRESOLVED", "TRANSCRIPT"):
+            parts = [x.strip() for x in rest.split("  ->  ")]
+            words, result = parts[0], (parts[-1] if len(parts) > 1 else "")
+            line_said = ""
+            if section == "UNRESOLVED" and "  <-  " in words:
+                words, line_said = [x.strip() for x in words.split("  <-  ", 1)]
+            muted = result.startswith("muted")
+            mine = "your choice" in result or "you picked" in result or "you kept" in result
+            near = next((r for r in rows if abs(r["t"] - t) < 0.3 and r["result"] == "Muted"), None)
+            if near and muted:
+                continue                       # already listed with the muted words (its note says why)
+            if near:                           # left in at first, muted after all (in the transcript)
+                near["why"] += "; you had left it in as a question" if section != "TRANSCRIPT" else ""
+                continue
+            why = {"CONFLICTS": "heard, but not in the subtitles",
+                   "UNRESOLVED": "in the subtitles" + (f" (\"{line_said}\")" if line_said else "") + ", not heard",
+                   "TRANSCRIPT": "your change in the transcript"}[section]
+            if "(" in result:
+                why += "; " + result[result.index("(") + 1:].rstrip(")")
+            rows.append({"t": t, "length": 0.8, "words": words, "result": "Muted" if muted else "Left in",
+                         "why": why, "mine": mine})
+        elif section == "SPOKEN":
+            what = rest.split("  |  ")[0].strip()
+            spoken[round(t, 1)] = what
+    for r in rows:                             # "Speak a clean word": what was said in the muted word's place
+        what = next((w for k, w in spoken.items() if abs(k - r["t"]) < 0.3), None)
+        if what and r["result"] == "Muted":
+            if what.startswith("spoken "):
+                r["result"] = "Said " + what[len("spoken "):]
+            else:
+                r["why"] += "; no clean word said: " + what.removeprefix("muted: ")
+    rows.sort(key=lambda r: r["t"])
+    return rows, facts
 
 
 def open_questions(data):
@@ -946,6 +1028,119 @@ class Transcript:
             pass
 
 
+class ChoicesReview:
+    """Your choices in a ProfMute Edition already made, to look over (as FamilyCut's review screen): every word that was
+    muted or said differently, and every one left in, with why, read from the edition's log. Hear each spot in the
+    ProfMute Edition, to check how it turned out, or in the original."""
+    SHOW = {"Everything": lambda r: True, "Muted or said differently": lambda r: r["result"] != "Left in",
+            "Said differently": lambda r: r["result"].startswith("Said"), "Left in": lambda r: r["result"] == "Left in",
+            "Your own choices": lambda r: r["mine"]}
+
+    def __init__(self, app, movie, edition, log):
+        self.app, self.movie, self.edition, self.log = app, Path(movie), Path(edition), Path(log)
+        self.rows, facts = read_log(log)
+        win = self.win = tk.Toplevel(app.root)
+        win.title(f"ProfMute - your choices: {self.movie.name}")
+        win.geometry("1280x760")
+        win.minsize(820, 480)
+        bg = ttk.Style(win).lookup("TFrame", "background")
+        if bg:
+            win.configure(bg=bg)
+        box = ttk.Frame(win, padding=14)
+        box.pack(fill="both", expand=True)
+        ttk.Label(box, text=self.movie.stem, style="Big.TLabel").pack(anchor="w")
+        muted = sum(r["result"] != "Left in" for r in self.rows)
+        said = sum(r["result"].startswith("Said") for r in self.rows)
+        left = sum(r["result"] == "Left in" for r in self.rows)
+        mine = sum(r["mine"] for r in self.rows)
+        made = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.edition.stat().st_mtime))
+        ttk.Label(box, style="Hint.TLabel", wraplength=1230, justify="left", text=(
+            f"The ProfMute Edition made {made}: {muted} spot(s) muted" + (f" ({said} with a clean word said)" if said
+            else "") + f", {left} left in, {mine} of them your own choice. Pick a spot and press Hear (or Space, or "
+            "double-click) to listen to it in the ProfMute Edition and check how it turned out; Hear the original "
+            "plays the same moment from your movie.")).pack(anchor="w", pady=(2, 8))
+        bar = ttk.Frame(box)
+        bar.pack(fill="x", pady=(0, 6))
+        ttk.Label(bar, text="Show").pack(side="left")
+        self.show = tk.StringVar(value="Everything")
+        pick = ttk.Combobox(bar, textvariable=self.show, values=list(self.SHOW), state="readonly", width=26)
+        pick.pack(side="left", padx=(6, 0))
+        pick.bind("<<ComboboxSelected>>", lambda e: self.fill())
+        self.count = ttk.Label(bar, style="Muted.TLabel")
+        self.count.pack(side="left", padx=12)
+        frame = ttk.Frame(box)
+        frame.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(frame, columns=("time", "words", "result", "why"), show="headings", selectmode="browse")
+        for key, text, w in (("time", "Time", 100), ("words", "Word(s)", 200), ("result", "In the ProfMute Edition", 170),
+                             ("why", "Why", 560)):
+            self.tree.heading(key, text=text)
+            self.tree.column(key, width=w, anchor="w", stretch=key == "why")
+        self.tree.tag_configure("left", foreground="#e0a050")
+        self.tree.tag_configure("mine", foreground="#7cc4ff")
+        scroll = ttk.Scrollbar(frame, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.tree.pack(side="left", fill="both", expand=True)
+        self.tree.bind("<Double-1>", lambda e: self.hear(self.edition))
+        self.tree.bind("<space>", lambda e: self.hear(self.edition))
+        legend = ttk.Frame(box)
+        legend.pack(anchor="w", pady=(4, 0))
+        for text, colour in (("Left in: you hear it", "#e0a050"), ("Muted or said differently by your own choice",
+                                                                     "#7cc4ff")):
+            tk.Label(legend, text="\u25a0 " + text, foreground=colour, background=bg or None).pack(side="left", padx=(0, 14))
+        if facts:
+            ttk.Label(box, style="Hint.TLabel", wraplength=1230, justify="left",
+                      text="\n".join(f for f in facts if not f.startswith("Clean subtitles:"))).pack(anchor="w", pady=(8, 0))
+        acts = ttk.Frame(box)
+        acts.pack(fill="x", pady=(10, 0))
+        hear = ttk.Button(acts, text="Hear it in the ProfMute Edition", command=lambda: self.hear(self.edition))
+        hear.pack(side="left")
+        Tooltip(hear, "A few seconds around the picked spot, from the ProfMute Edition: what you will hear in Plex.")
+        orig = ttk.Button(acts, text="Hear the original", command=lambda: self.hear(self.movie))
+        orig.pack(side="left", padx=6)
+        Tooltip(orig, "The same moment from your movie, as it was.")
+        ttk.Button(acts, text="Close", command=win.destroy).pack(side="right")
+        open_log = ttk.Button(acts, text="Open the log", command=lambda: os.startfile(self.log))
+        open_log.pack(side="right", padx=6)
+        Tooltip(open_log, f"The whole log ProfMute wrote for this edition:\n{self.log}")
+        win.bind("<Escape>", lambda e: win.destroy())
+        app.title_bar(win)
+        self.fill()
+        self.tree.focus_set()
+
+    def fill(self):
+        keep = self.SHOW[self.show.get()]
+        self.tree.delete(*self.tree.get_children())
+        shown = [r for r in self.rows if keep(r)]
+        for n, r in enumerate(self.rows):
+            if keep(r):
+                self.tree.insert("", "end", iid=str(n), values=(profmute.stamp(r["t"])[:-3], r["words"], r["result"],
+                                 r["why"]), tags=("left",) if r["result"] == "Left in" else ("mine",) if r["mine"] else ())
+        self.count.configure(text=f"{len(shown)} of {len(self.rows)}" if len(shown) != len(self.rows)
+                             else f"{len(self.rows)} spot(s)")
+        first = self.tree.get_children()
+        if first:
+            self.tree.selection_set(first[0])
+            self.tree.focus(first[0])
+
+    def hear(self, source):
+        """A few seconds around the picked spot, from the ProfMute Edition or the original."""
+        picked = self.tree.selection()
+        if not picked or not winsound:
+            return
+        r = self.rows[int(picked[0])]
+        start, length = max(0.0, r["t"] - 2.0), r["length"] + 4.0
+
+        def work():
+            out = os.path.join(tempfile.gettempdir(), "profmute-review-spot.wav")
+            done = subprocess.run([profmute.FFMPEG, "-v", "error", "-y", "-ss", f"{start:.2f}", "-i", str(source), "-t",
+                                   f"{length:.2f}", "-map", "0:a:0", "-ac", "2", "-ar", "44100", out],
+                                  capture_output=True, creationflags=NO_WINDOW)
+            if done.returncode == 0:
+                winsound.PlaySound(out, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        threading.Thread(target=work, daemon=True).start()
+
+
 class App(ttk.Frame):
     def __init__(self, root, familycut=None):
         super().__init__(root, padding=12)
@@ -1040,7 +1235,8 @@ class App(ttk.Frame):
             top, left, app="ProfMute", libraries=lambda: self.libraries, settings=(load_settings, save_settings),
             columns=[("status", "Status", 150), ("subs", "Subtitles", 160), ("synced", "SubSync", 75)],
             status=self.row_status,
-            filters=SHOW_ONLY, on_select=self.selection_changed, on_change=self.view_note)
+            filters=SHOW_ONLY, on_select=self.selection_changed, on_change=self.view_note,
+            on_open=lambda: None if self.fc else self.review_choices())
         self.tree = self.view.tree
         Tooltip(self.tree, TIPS["list"])
         self.settings_btn = ttk.Button(self.view.buttons, text="Settings...", command=self.show_settings)
@@ -1066,6 +1262,10 @@ class App(ttk.Frame):
         self.start_btn = ttk.Button(acts, text="Make the ProfMute Edition", style="Big.TButton", command=self.start)
         self.start_btn.pack(side="left")
         Tooltip(self.start_btn, TIPS["start"])
+        self.review_btn = ttk.Button(acts, text="Review...", command=self.review_choices)
+        if not self.fc:
+            self.review_btn.pack(side="left", padx=(8, 0))
+        Tooltip(self.review_btn, TIPS["review"])
         ttk.Label(right, style="Muted.TLabel", wraplength=410, justify="left", text=(
             "ProfMute listens to each picked movie, checks what it hears against the subtitles, and makes its "
             "ProfMute Edition with the words on your list muted. The movies run one after another; the original "
@@ -1392,7 +1592,31 @@ class App(ttk.Frame):
         for b in (self.subs_btn, self.auto_subs_btn):
             b.state(["!disabled"] if one and not running else ["disabled"])
         self.start_btn.state(["!disabled"] if items else ["disabled"])   # while running: adds to the run
+        self.review_btn.state(["!disabled"] if len(items) == 1 and one else ["disabled"])
         self.start_btn.configure(text="Add to this run" if running else "Make the ProfMute Edition")
+
+    def review_choices(self):
+        """The picked movie's ProfMute Edition and its log -> the review screen (ChoicesReview)."""
+        picked = [(item, movie) for item, movie in self.view.selected()]
+        if len(picked) != 1:
+            return messagebox.showinfo("ProfMute", "Pick one movie (or one episode) to review.")
+        item, movie = picked[0]
+        out, *before = profmute.clean_names(movie, self.libraries, self.path(self.batch_out), self.own_folder.get(),
+                                            self.root_of(item))
+        edition = next((p for p in [out] + before if p.exists()), None)
+        if edition is None:
+            return messagebox.showinfo("ProfMute", f"{movie.name} has no ProfMute Edition yet, so there are no choices "
+                                       "to review. Make it first.")
+        name = movie.stem + ".profmute.txt"
+        places = [edition.parent / name, HERE / "log" / name, movie.parent / name]
+        log = next((p for p in places if p.is_file()), None)
+        if log is None:
+            return messagebox.showinfo("ProfMute", "The ProfMute Edition is there, but its log is not, so its choices "
+                                       "cannot be shown. ProfMute looked in:\n" + "\n".join(str(p.parent) for p in places))
+        try:
+            ChoicesReview(self, movie, edition, log)
+        except OSError as e:
+            messagebox.showerror("ProfMute", f"The log could not be read:\n{e}")
 
     def set_subtitle(self):
         """Choose a subtitle file by hand for the picked movies."""
