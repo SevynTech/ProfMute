@@ -74,6 +74,47 @@ def day(found, edition):
     return time.strftime("%Y-%m-%d", time.localtime(hit[1])) if hit else ""
 
 
+def ask_stop(parent, title, message, waiting=0, dress=None):
+    """"Stop the running job" (under the queue, the same in ProfMute, FamilyCut and SubSync): -> "job" (only that job
+    stops; the queue goes on with the next), "all" (it and every job still waiting), or None (keep going). With
+    nothing waiting, only Stop and Keep going are offered. dress(window): the program's own touches (title bar)."""
+    win = tk.Toplevel(parent)
+    win.title(title)
+    win.transient(parent)
+    win.resizable(False, False)
+    bg = ttk.Style(win).lookup("TFrame", "background")
+    if bg:
+        win.configure(bg=bg)
+    box = ttk.Frame(win, padding=16)
+    box.pack(fill="both")
+    ttk.Label(box, text=message, wraplength=460, justify="left").pack(anchor="w")
+    row = ttk.Frame(box)
+    row.pack(anchor="e", pady=(14, 0))
+    answer = []
+
+    def pick(a):
+        answer.append(a)
+        win.destroy()
+    ttk.Button(row, text="Stop this job" if waiting else "Stop it", command=lambda: pick("job")).pack(side="left")
+    if waiting:
+        ttk.Button(row, text=f"Stop the whole queue ({waiting} more waiting)",
+                   command=lambda: pick("all")).pack(side="left", padx=(6, 0))
+    keep = ttk.Button(row, text="Keep going", command=win.destroy)
+    keep.pack(side="left", padx=(6, 0))
+    win.bind("<Escape>", lambda e: win.destroy())
+    win.update_idletasks()
+    top = parent.winfo_toplevel()
+    x = top.winfo_rootx() + max(0, (top.winfo_width() - win.winfo_reqwidth()) // 2)
+    y = top.winfo_rooty() + max(0, (top.winfo_height() - win.winfo_reqheight()) // 3)
+    win.geometry(f"+{x}+{y}")
+    if dress:
+        dress(win)
+    keep.focus_set()                     # Enter keeps going: stopping takes a deliberate click
+    win.grab_set()
+    parent.wait_window(win)
+    return answer[0] if answer else None
+
+
 class SubSyncRecords:
     """What SubSync last did to each subtitle file, from its own record (work\\status.json, in the SubSync next to
     this program's folder or in its project folder), for ProfMute's and FamilyCut's "SubSync" column. A record

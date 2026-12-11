@@ -128,10 +128,12 @@ TIPS = {
              "reads Add to this run: pick more movies and press it, and they join the run.",
     "queue": "Every movie in this run and how far it is. Movies added with Add to this run show up here too.",
     "remove": "Take the picked movies out of the run, if they have not started yet (a movie being worked on now, or "
-              "one already listened to and waiting for your answers, stays: Cancel stops the whole run). A movie "
+              "one already listened to and waiting for your answers, stays: Stop the running job can stop the whole "
+              "run). A movie "
               "that is finished is only taken off this list.",
-    "cancel": "Stop the run. A ProfMute Edition that was only half written is deleted. Your original movie is never "
-              "touched.",
+    "cancel": "Stop the movie being worked on: the run goes on with the next one, or stop the whole run (you are "
+              "asked which). During the questions or the transcripts it stops those; your answers so far are kept. A "
+              "ProfMute Edition that was only half written is deleted. Your original movie is never touched.",
     "dark": "Switch the windows between dark and light colours.",
     "libraries": "Where your Plex movies and TV shows are, and where their editions should go. Once set, the list "
                  "shows your libraries, and every ProfMute Edition goes to the right editions library by itself: a "
@@ -910,6 +912,7 @@ class App(ttk.Frame):
         self.pending_cr = False  # a "\r" arrived: the next text overwrites the current line
         self.linebuf = ""        # script output not yet known to be text or a question
         self.cancelled = False
+        self.skip_job = False      # Stop the running job, this movie only: the run goes on with the next
         self.jobs = []           # movies still to run; each {"cmd", "out", "title", "movie", "batch" (from the list)}
         self.job = None          # the one running now
         self.job_n = self.job_total = 0
@@ -1016,10 +1019,7 @@ class App(ttk.Frame):
         acts.pack(anchor="w", pady=(16, 0))
         self.start_btn = ttk.Button(acts, text="Make the ProfMute Edition", style="Big.TButton", command=self.start)
         self.start_btn.pack(side="left")
-        self.cancel_btn = ttk.Button(acts, text="Cancel", command=self.cancel, state="disabled")
-        self.cancel_btn.pack(side="left", padx=6)
-        for w, tip in ((self.start_btn, "start"), (self.cancel_btn, "cancel")):
-            Tooltip(w, TIPS[tip])
+        Tooltip(self.start_btn, TIPS["start"])
         ttk.Label(right, style="Muted.TLabel", wraplength=410, justify="left", text=(
             "ProfMute listens to each picked movie, checks what it hears against the subtitles, and makes its "
             "ProfMute Edition with the words on your list muted. The movies run one after another; the original "
@@ -1056,6 +1056,9 @@ class App(ttk.Frame):
         self.remove_btn = ttk.Button(qb, text="Remove", command=self.remove_from_queue)
         self.remove_btn.pack(side="left")
         Tooltip(self.remove_btn, TIPS["remove"])
+        self.cancel_btn = ttk.Button(qb, text="Stop the running job", command=self.cancel, state="disabled")
+        self.cancel_btn.pack(side="left", padx=6)
+        Tooltip(self.cancel_btn, TIPS["cancel"])
         qframe = ttk.Frame(right)
         qframe.pack(fill="both", expand=True)
         self.qtree = ttk.Treeview(qframe, columns=("what", "state"), show="headings", height=5, selectmode="extended")
@@ -1417,7 +1420,7 @@ class App(ttk.Frame):
             self.queue_rows.pop(key, None)
         if kept:
             messagebox.showinfo("ProfMute", "A movie being worked on now, or one already listened to and waiting for "
-                                "your answers, stays in the run. Cancel stops the whole run.")
+                                "your answers, stays in the run. Stop the running job can stop the whole run.")
 
     # ------------------------------------------------------------ opened by FamilyCut
 
@@ -2348,7 +2351,7 @@ class App(ttk.Frame):
         self.run_jobs(jobs, fresh=False)
 
     def stop_review(self):
-        """Cancel during the question round or the transcripts: the answers and reviewed transcripts so far stay
+        """Stopped during the question round or the transcripts: the answers and reviewed transcripts so far stay
         saved (a transcript open now is not)."""
         self.close_ask()
         for j in {id(q[0]): q[0] for q in ([self.reviewing] if self.reviewing else []) + self.questions}.values():
@@ -2384,7 +2387,15 @@ class App(ttk.Frame):
             self.write(self.linebuf)
             self.linebuf = ""
         job, batch = self.job, bool(self.job.get("batch"))
-        if self.cancelled:
+        skipped, self.skip_job = self.skip_job, False
+        if skipped and not self.cancelled:          # Stop this job: only this movie; the run goes on
+            outcome, row = "stopped", "Stopped"
+            if self.writing and os.path.exists(self.writing):
+                os.remove(self.writing)
+                self.write(f"\nStopped. Removed the unfinished output file:\n{self.writing}\n")
+            else:
+                self.write("\nStopped.\n")
+        elif self.cancelled:
             outcome, row = "cancelled", "Cancelled"
             if self.writing and os.path.exists(self.writing):
                 os.remove(self.writing)
@@ -2429,7 +2440,7 @@ class App(ttk.Frame):
             return self.start_review()
         if batch:
             return self.batch_done()
-        self.status.set({"cancelled": "Cancelled.", "done": "Done.",
+        self.status.set({"cancelled": "Cancelled.", "stopped": "Stopped.", "done": "Done.",
                          "failed": "Something went wrong - see the messages below."}[outcome])
         self.jobs, self.job = [], None
         self.set_running(False)
@@ -2446,6 +2457,7 @@ class App(ttk.Frame):
         self.drop_queued()
         r = self.results
         summary = f"{r['done']} done, {r['failed']} failed, {r['skipped']} skipped" + \
+                  (f", {r['stopped']} stopped" if r["stopped"] else "") + \
                   (f", {len(self.jobs)} not run" if self.jobs else "")
         self.status.set(("Cancelled: " if self.cancelled else "Finished: ") + summary + ".")
         self.write(f"\n===== {self.status.get()} =====\n")
@@ -2474,12 +2486,30 @@ class App(ttk.Frame):
             self.selection_changed()
 
     def cancel(self):
+        """Stop the running job (under the queue, as in FamilyCut and SubSync): during the questions or the
+        transcripts, those; otherwise the movie being worked on (the run goes on with the next) or the whole run."""
         if self.reviewing or self.transcript_win:
-            return self.stop_review()
+            if libraryview.ask_stop(self.root, "ProfMute", "Stop the questions and transcripts? Your answers so far "
+                                    "are saved: start the same movies again to carry on.", dress=self.title_bar):
+                self.stop_review()
+            return
         if self.proc:
-            self.cancelled = True
+            waiting = len(self.jobs) + len(self.queued or [])
+            what = libraryview.ask_stop(
+                self.root, "ProfMute", f"Stop {self.job['title']}? A ProfMute Edition that was only half written is "
+                "deleted. Your original movie is never touched.", waiting, dress=self.title_bar)
+            if not what or not self.proc:
+                return
+            if what == "all" or not waiting:
+                self.cancelled = True
+            else:
+                self.skip_job = True
             self.status.set("Stopping...")
-            # /T also stops the ffmpeg that profmute.py may have started
+            self.kill_run()
+
+    def kill_run(self):
+        """End the script now; /T also stops the ffmpeg that profmute.py may have started."""
+        if self.proc:
             subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
                            capture_output=True, creationflags=NO_WINDOW)
 
@@ -2487,7 +2517,8 @@ class App(ttk.Frame):
         if self.proc:
             if not messagebox.askyesno("ProfMute", "A movie is still being processed.\n\nStop it and close?"):
                 return
-            self.cancel()
+            self.cancelled = True
+            self.kill_run()
             self.proc.wait()
             if self.writing and os.path.exists(self.writing):
                 os.remove(self.writing)

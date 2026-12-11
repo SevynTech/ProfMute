@@ -47,6 +47,8 @@ language** (ProfMute), then **Make** the FamilyCut Edition.
 
 - They look and work the same: the same list of movies and TV shows, the same **Show** filter, and Ctrl+A to pick
   every movie showing.
+- The same queue under the list: **Remove** takes out jobs that have not started, and **Stop the running job**
+  stops the one running. It asks whether to stop just that job (the queue goes on with the next) or the whole queue.
 - Their lists show each other's work. FamilyCut's and ProfMute's lists both have a column for each program's
   editions, and a **SubSync** column with what SubSync last made of each movie's subtitles, whichever program ran it.
 - Settings are typed in once. Until you set its own, FamilyCut uses ProfMute's Plex libraries, Plex server and ntfy
@@ -186,8 +188,9 @@ again.
 press it. While the movies are still being listened to, the new ones join them (and their questions
 come with the rest); once the questions have started, they run right after this run, in rounds of
 their own. Either way the movie shows up in the **Queue**. A movie already in the run is not added
-twice. **Remove** takes picked movies out of the run if they have not started yet, and **Cancel**
-stops the run and drops the ones still waiting.
+twice. **Remove** takes picked movies out of the run if they have not started yet. **Stop the running
+job**, under the queue next to Remove, stops the movie being worked on: just that movie (the run goes
+on with the next) or the whole run, which drops the ones still waiting. You are asked which.
 
 **Start it and walk away.** With "Listen to every movie first, then ask me everything at once"
 ticked (the default), the movies run in three rounds, so you only need to be there for the middle
@@ -201,7 +204,7 @@ one:
 3. **Writing.** Every ProfMute Edition is written with your answers, without asking anything: it
    runs while you are at work.
 
-Each answer is saved as you give it. If you press **Cancel** or close ProfMute during the
+Each answer is saved as you give it. If you press **Stop the running job** or close ProfMute during the
 questions, pick the same movies and start again later: the movies are not listened to again, and
 only the questions you have not answered come back. The saved analyses are kept in a `review` folder
 next to ProfMute until each ProfMute Edition is written (ones never used are removed after a month).

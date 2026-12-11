@@ -61,6 +61,9 @@
   single movie too.
 - The installer and uninstaller ask you to close ProfMute first, so no file is in use while they
   work.
+- **Stop the running job** is under the queue, next to Remove, as in FamilyCut and SubSync (it was Cancel,
+  beside Start). It asks whether to stop just the movie being worked on (the run goes on with the next) or the
+  whole run; during the questions and transcripts it asks before stopping them.
 
 ## 1.7.0 - 2026-12-08
 
