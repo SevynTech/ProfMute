@@ -19,6 +19,10 @@ Everything runs on your own PC. Nothing about your movies is sent anywhere. The 
 ever contacts are your own Plex server and an ntfy server for notifications, and only if you choose to
 set them (see [Plex server](#plex-server) and [Notifications](#notifications)).
 
+![ProfMute's main window: the movie library with its subtitles, SubSync column and editions, the buttons, this run's options and the queue on the right](docs/profmute-main.png)
+
+*The movie in these pictures is a short demo made for them; the titles in the list are made up.*
+
 ## The three programs together
 
 ProfMute, FamilyCut and SubSync are made to work together, and each one also works on its own.
@@ -231,6 +235,8 @@ narrows the list to what was left in, what was said differently, or your own cho
 from the edition's log, so it works for every ProfMute Edition that still has its log, the ones
 made before this version too.
 
+![Reviewing the choices in a ProfMute Edition: each muted word with its time and why, and buttons to hear it in the edition or in the original](docs/profmute-review.png)
+
 ProfMute keeps what it heard for each ProfMute Edition it writes (in its `review` folder, a few
 hundred KB a movie, for as long as the edition is there). So **Change and write again...** in the
 review screen opens the transcript as the edition has it: click a word to mute it or keep it, or
@@ -251,6 +257,8 @@ and **Review...** still works from the log.
 The options for each run are on the right of the list. Everything else is in **Settings...**:
 **Cleaning** (the word list, the models, padding and how words are muted) and **Where files go**
 (the Plex libraries, the output folder and the logs), with **Dark mode** at the bottom.
+
+![ProfMute's Settings, Cleaning tab: the word list, Whisper model, voice model, padding and how words are muted](docs/profmute-settings.png)
 
 - **Put the log next to the ProfMute Edition**: on by default. Untick it and every log goes to the
   **Log folder** instead, which starts as a `log` folder next to the program.
