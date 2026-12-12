@@ -118,6 +118,7 @@ static class Launcher
         if (code == 0 && File.Exists(python))
         {
             File.WriteAllText(Marker(dir), "The first-time download finished. Delete the .venv folder to do it again.\r\n");
+            EncryptLogins(dir, python);
             ShareLibraries(dir);
             return true;
         }
@@ -190,6 +191,20 @@ static class Launcher
                         return false;
             }
         }
+    }
+
+    // Settings from before logins were encrypted: done now, not only the next time the program is opened.
+    static void EncryptLogins(string dir, string python)
+    {
+        try
+        {
+            var start = new ProcessStartInfo(python, "\"" + Path.Combine(dir, "logins.py") + "\"");
+            start.WorkingDirectory = dir;
+            start.UseShellExecute = false;
+            using (Process p = Process.Start(start))
+                p.WaitForExit(30000);
+        }
+        catch (Exception) { }               // the program does it itself when it starts
     }
 
     static string FindOnPath(string name)

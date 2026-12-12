@@ -17,6 +17,7 @@ try:
 except ImportError:  # not on Windows: no sounds
     winsound = None
 
+import logins  # the settings file, its logins encrypted (the same in all three programs)
 import profmute  # for its defaults and file lookups; the work itself runs in a separate process
 import plexscan  # the Plex server: asked to scan each new ProfMute Edition's folder
 import editions  # both programs' editions (shared with FamilyCut)
@@ -250,15 +251,14 @@ ANSWER_WORDS = {"mute": "Mute it", "leave": "Leave it", "auto": "Decide the rest
 
 def load_settings():
     try:
-        data = json.loads(SETTINGS.read_text())
-        return data if isinstance(data, dict) else {}
+        return logins.read(SETTINGS)
     except Exception:
         return {}
 
 
 def save_settings(**changes):
     try:
-        SETTINGS.write_text(json.dumps({**load_settings(), **changes}))
+        logins.write(SETTINGS, {**load_settings(), **changes})      # the Plex token and ntfy login encrypted
     except OSError:
         pass  # not being able to remember a choice is no reason to complain
 

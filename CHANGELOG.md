@@ -2,27 +2,32 @@
 
 ## 2.0.1 - 2026-12-12
 
-A security update. Thank you to the Reddit user who looked through the code and pointed out that downloads were not
-checked; all three programs were then gone through.
+A security update. Thank you to MrLeavingCursed on Reddit, who looked through the code and pointed
+out that downloads were not checked; all three programs were then gone through.
 
-- **Every AI file is checked before it is used.** Each download is fixed to one exact version, over https only, and its
-  SHA-256 checksum must match the one in the program (`downloads.py`); a file that does not match is deleted and not
-  used. What is already on your PC is checked once and not downloaded again.
-- **llama.cpp's zip files** are checked before they are opened, and only the files on ProfMute's own list are taken out of
-  them, each one checked as well.
-- **Models you add yourself** (`models.txt`, `voice-models.txt`) still work. They cannot be checked, and ProfMute says so
-  when it uses one. A voice model's addresses must start with `https`.
-- **The Plex token and the ntfy login** never leave the server you typed in: an answer that sends on to another address is refused, with a
-  message that says which address.
-- The local AI server ProfMute starts while it works now needs a key that is made new each time, so no other program or
-  web page on the PC can use it.
-- Programs such as ffmpeg are only started from where they are installed, never from the folder a movie is in, and the
-  sister programs are only looked for where their installers put them or next to this program's folder.
-- **Uninstalling with "Remove everything"** removes only ProfMute's own files. Before, it removed the whole folder ProfMute was installed
-  in, with anything else you had put there.
+- **Every AI file is checked before it is used.** Each download is fixed to one exact version, over
+  https only, and its SHA-256 checksum must match the one in the program (`downloads.py`); a file
+  that does not match is deleted and not used. What is already on your PC is checked once and not
+  downloaded again.
+- **llama.cpp's zip files** are checked before they are opened, and only the files on ProfMute's own
+  list are taken out of them, each one checked as well.
+- **Models you add yourself** (`models.txt`, `voice-models.txt`) still work. They cannot be checked,
+  and ProfMute says so when it uses one. A voice model's addresses must start with `https`.
+- **The Plex token and the ntfy login are saved encrypted**, by Windows itself, for your Windows
+  account only. They were in plain text in the settings file before; what you had saved is encrypted
+  when you update, and you don't have to type anything in again.
+- **The Plex token and the ntfy login** never leave the server you typed in: an answer that sends on
+  to another address is refused, with a message that says which address.
+- The local AI server ProfMute starts while it works now needs a key that is made new each time, so
+  no other program or web page on the PC can use it.
+- Programs such as ffmpeg are only started from where they are installed, never from the folder a
+  movie is in, and the sister programs are only looked for where their installers put them or next
+  to this program's folder.
+- **Uninstalling with "Remove everything"** removes only ProfMute's own files. Before, it removed
+  the whole folder ProfMute was installed in, with anything else you had put there.
 - A voice model's settings file is read as plain values only.
-- PyAV, the library that reads the sound, is updated to 19.0.2 (19.0.1 was withdrawn by its makers for a memory
-  error), filelock to 4.5.1 and certifi to 2026.11.20.
+- PyAV, the library that reads the sound, is updated to 19.0.2 (19.0.1 was withdrawn by its makers
+  for a memory error), filelock to 4.5.1 and certifi to 2026.11.20.
 - Comes with SubSync 1.0.1. The README now lists everything ProfMute connects to.
 
 ## 2.0.0 - 2026-12-12

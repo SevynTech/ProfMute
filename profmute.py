@@ -29,7 +29,7 @@ import argparse, bisect, gc, hashlib, json, os, re, secrets, shutil, subprocess,
 from collections import Counter
 from pathlib import Path
 
-import downloads
+import downloads, logins
 
 __version__ = "2.0.1"
 HERE = Path(__file__).resolve().parent
@@ -903,7 +903,7 @@ LIBRARIES = ("movies", "clean_movies", "tv", "clean_tv")                        
 def load_libraries():
     """The Plex library folders chosen in the window: {"movies", "clean_movies", "tv", "clean_tv"} (missing = not set)."""
     try:
-        saved = json.loads((HERE / "profmute_gui.json").read_text()).get("libraries") or {}
+        saved = logins.read(HERE / "profmute_gui.json").get("libraries") or {}
     except Exception:
         return {}
     return {k: str(saved[k]).strip() for k in LIBRARIES if isinstance(saved.get(k), str) and saved[k].strip()}
@@ -912,7 +912,7 @@ def load_libraries():
 def load_plex():
     """The Plex server set in the window ("Plex libraries..."): {"url", "token"}, or {} when not set."""
     try:
-        plex = json.loads((HERE / "profmute_gui.json").read_text()).get("plex") or {}
+        plex = logins.read(HERE / "profmute_gui.json").get("plex") or {}
     except Exception:
         return {}
     ok = isinstance(plex, dict) and all(isinstance(plex.get(k), str) and plex[k].strip() for k in ("url", "token"))
