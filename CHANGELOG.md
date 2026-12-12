@@ -12,7 +12,7 @@ checked; all three programs were then gone through.
   them, each one checked as well.
 - **Models you add yourself** (`models.txt`, `voice-models.txt`) still work. They cannot be checked, and ProfMute says so
   when it uses one. A voice model's addresses must start with `https`.
-- **The Plex token and the ntfy login** never leaves the server you typed in: an answer that sends on to another address is refused, with a
+- **The Plex token and the ntfy login** never leave the server you typed in: an answer that sends on to another address is refused, with a
   message that says which address.
 - The local AI server ProfMute starts while it works now needs a key that is made new each time, so no other program or
   web page on the PC can use it.
@@ -22,7 +22,7 @@ checked; all three programs were then gone through.
   in, with anything else you had put there.
 - A voice model's settings file is read as plain values only.
 - PyAV, the library that reads the sound, is updated to 19.0.2 (19.0.1 was withdrawn by its makers for a memory
-  error), filelock to 4.5.1 and certifi to 2026.10.18.
+  error), filelock to 4.5.1 and certifi to 2026.11.20.
 - Comes with SubSync 1.0.1. The README now lists everything ProfMute connects to.
 
 ## 2.0.0 - 2026-12-12

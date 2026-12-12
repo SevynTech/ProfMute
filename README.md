@@ -719,9 +719,10 @@ ProfMute has no account, no telemetry and no update check. It connects to these 
 [downloads.py](downloads.py); every Python package has its checksum in [uv.lock](uv.lock). A file that does not match
 is deleted and not used. Files already on your PC are checked the same way before they are used.
 
-Your settings, with the Plex token and the ntfy password if you set them, are saved as plain text in `profmute_gui.json` in
-ProfMute's folder, which is in your own Windows user folder. Anyone who can use your Windows account can read them, so
-leave that file out if you ever share the folder.
+Your settings, with the Plex token and the ntfy password if you set them, are saved as plain text in
+`profmute_gui.json` in ProfMute's folder, which is in your own Windows user folder (wherever you put
+it, for the zip). Anyone who can use your Windows account can read them, so leave that file out if
+you ever share the folder.
 
 ## Building from source
 
