@@ -15,9 +15,9 @@ muted so you can check its work.
 Which words count is up to you: the word list is a plain text file you can change (see
 [Word list](#word-list)), and every word ProfMute is unsure about can be put to you to hear and decide.
 
-Everything runs on your own PC. Nothing about your movies is sent anywhere. The only things ProfMute
-ever contacts are your own Plex server and an ntfy server for notifications, and only if you choose to
-set them (see [Plex server](#plex-server) and [Notifications](#notifications)).
+Everything runs on your own PC. Nothing about your movies is sent anywhere. ProfMute goes online to
+download the AI models and libraries it runs on, and, only if you choose to set them, to reach your
+own Plex server and an ntfy server for notifications (see [What it connects to](#what-it-connects-to)).
 
 ![ProfMute's main window: the movie library with its subtitles, SubSync column and editions, the buttons, this run's options and the queue on the right](docs/profmute-main.png)
 
@@ -662,6 +662,9 @@ name | architecture | weights address | settings address
 - The model has to be a *vocals* model with one output: its settings file says `num_stems: 1`
   and `target_instrument: vocals`.
 
+ProfMute's own models are checked against their checksums. A model you add cannot be checked, so add
+only ones you trust. Both addresses must start with `https`.
+
 Save the file, open ProfMute, and choose the model in the **Voice model** list. It downloads into
 the `voice-models` folder the first time it is used. The first line of the file is the default.
 
@@ -700,6 +703,25 @@ To listen now and answer later, as the three rounds do: run once with `--review-
 same command with `--from-review answers.json` instead to write the ProfMute Edition. Add
 `--keep-analysis kept.json` to keep what was heard with the edition: run again with the same file
 (and settings), it writes the edition without listening again.
+
+## What it connects to
+
+ProfMute has no account, no telemetry and no update check. It connects to these places, and no others:
+
+- **GitHub and PyPI**, and PyTorch's own site, for Python and its libraries, the first time it is started after installing (by `uv`,
+  which comes with it). When ffmpeg is missing, Windows' own `winget` installs it.
+- **Hugging Face, GitHub and PyTorch's site**, for the AI models, each the first time it is needed. When the window
+  opens, it also asks Hugging Face and GitHub how big the models you have not downloaded are, to show their size.
+- **Your own Plex server and an ntfy server**, only if you set them. The Plex token is only ever sent to the Plex
+  server you typed in, and the ntfy login only to the ntfy server you typed in.
+
+**Downloads are checked.** Every AI file is fixed to one exact version and has its SHA-256 checksum in
+[downloads.py](downloads.py); every Python package has its checksum in [uv.lock](uv.lock). A file that does not match
+is deleted and not used. Files already on your PC are checked the same way before they are used.
+
+Your settings, with the Plex token and the ntfy password if you set them, are saved as plain text in `profmute_gui.json` in
+ProfMute's folder, which is in your own Windows user folder. Anyone who can use your Windows account can read them, so
+leave that file out if you ever share the folder.
 
 ## Building from source
 

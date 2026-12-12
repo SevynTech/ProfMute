@@ -185,14 +185,15 @@ class Tooltip:
 
 
 class SubSyncRecords:
-    """What SubSync last did to each subtitle file, from its own record (work\\status.json, in the SubSync next to
-    this program's folder or in its project folder), for ProfMute's and FamilyCut's "SubSync" column. A record
+    """What SubSync last did to each subtitle file, from its own record (work\\status.json, where SubSync's
+    installer puts it, or next to this program's folder), for ProfMute's and FamilyCut's "SubSync" column. A record
     counts only while the subtitle file is as SubSync left it (same size and time)."""
     WORDS = {"ok": "In sync", "fixed": "Fixed", "off": "Out of sync", "unsure": "Not sure"}
 
     def __init__(self):
-        self.places = [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "SubSync" / "work" / "status.json",
-                       Path(r"C:\Projects\SubSync\work\status.json")]
+        self.places = list(dict.fromkeys(
+            d / "SubSync" / "work" / "status.json" for d in (Path(os.environ.get("LOCALAPPDATA", "")) / "Programs",
+                                                             Path(__file__).resolve().parent.parent)))
         self.seen, self.by_srt, self.by_folder, self.checked = None, {}, {}, 0.0
 
     def read(self):

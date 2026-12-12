@@ -11,6 +11,7 @@ optional .private-terms.txt, one per line) shows up anywhere in the package.
 import os, re, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
+import downloads
 import profmute
 
 HERE = Path(__file__).resolve().parent
@@ -19,7 +20,8 @@ APP = DIST / "ProfMute"
 SUBSYNC_DIST = HERE.parent / "SubSync" / "dist"
 CSC = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
 
-COPY = ["profmute.py", "profmute_gui.py", "plexscan.py", "editions.py", "libraryview.py", "notify.py", "profmute.ico",
+UV_SHA256 = "2bfbe53d3cc95799e98fa08323b04844fc01d4f8c87dd5c00089e43f6554f162"      # uv 0.13.0, official Windows build
+COPY = ["profmute.py", "profmute_gui.py", "plexscan.py", "editions.py", "libraryview.py", "notify.py", "downloads.py", "profmute.ico",
         "pyproject.toml", "uv.lock", "README.md", "CHANGELOG.md", "LICENSE", "THIRD-PARTY-NOTICES.md",
         "voice_separation/__init__.py", "voice_separation/attend.py", "voice_separation/bs_roformer.py",
         "voice_separation/mel_band_roformer.py", "voice_separation/LICENSE",
@@ -105,6 +107,9 @@ def main():
     uv = shutil.which("uv")
     if not uv:
         sys.exit("uv.exe not found on this PC; it is needed in the package for first-time setup")
+    if downloads.checksum(uv) != UV_SHA256:
+        sys.exit(f"{uv} is not the uv.exe this package is made with (uv 0.13.0). After updating uv, check the new one "
+                 "against the checksum on uv's release page and change UV_SHA256.")
     (APP / "tools").mkdir()
     shutil.copy2(uv, APP / "tools" / "uv.exe")
 

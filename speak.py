@@ -13,19 +13,17 @@ Used by profmute.py; the work happens in three steps, each with the graphics car
                      spot stays muted; wav2vec2 finds word edges;
                      the new words are cut in at the quiet points around the swear, over the voice-free sound.
 
-The models download themselves into the "speak-models" folder the first time they are needed.
+The models download themselves into the "speak-models" folder the first time they are needed (downloads.py: exact
+versions, every file checked against its checksum).
 Everything here receives the running profmute module as `pm` (its word list and helpers).
 """
-import json, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
+import json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
+
+import downloads
 
 HERE = Path(__file__).resolve().parent
 MODELS = HERE / "speak-models"
-LLAMA_BUILD = "b11312"                       # llama.cpp, Windows CUDA 12.4 build (1 October 2026)
-LLAMA_URLS = [f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_BUILD}/llama-{LLAMA_BUILD}-bin-win-cuda-12.4-x64.zip",
-              f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_BUILD}/cudart-llama-bin-win-cuda-12.4-x64.zip"]
-GEMMA = ("google/gemma-4-12B-it-qat-q4_0-gguf", "gemma-4-12b-it-qat-q4_0.gguf")
-DOTS = "dots-studio/dots.tts.edit"
 YELL_HZ = 300           # a clean word dots.tts says this high is a yell: tried again calmer, else muted. It copies
                         # a scream's delivery, badly. Set on the spots judged by ear.
 YELL_LOUDER_DB = 6      # a clean word with no pitch at all is a yell only when it is this much louder (dB) than
@@ -323,24 +321,15 @@ PM = None   # the running profmute module, set by choose_words() and speak()
 def llama_server():
     exe = MODELS / "llama" / "llama-server.exe"
     if not exe.is_file():
-        (MODELS / "llama").mkdir(parents=True, exist_ok=True)
         say("Downloading llama.cpp, the engine that runs the word-choosing model (first use only)...")
-        for url in LLAMA_URLS:
-            z = MODELS / "llama" / url.rsplit("/", 1)[1]
-            PM.fetch(url, z, z.name)
-            with zipfile.ZipFile(z) as f:
-                f.extractall(MODELS / "llama")
-            z.unlink()
-    return exe
+    return downloads.llama(MODELS / "llama", PM.download_progress("llama.cpp"))
 
 
 def gemma_file():
-    target = MODELS / "gemma" / GEMMA[1]
+    target = MODELS / "gemma" / downloads.GEMMA_FILE
     if not target.is_file():
-        from huggingface_hub import hf_hub_download
         say("Downloading Gemma 4 12B, which chooses the clean words (7 GB, first use only)...")
-        hf_hub_download(GEMMA[0], GEMMA[1], local_dir=str(MODELS / "gemma"))
-    return target
+    return downloads.hugging_face(downloads.GEMMA, downloads.GEMMA_FILE, target, PM.download_progress("Gemma 4 12B"))
 
 
 class Chooser:
@@ -351,9 +340,11 @@ class Chooser:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             self.port = sock.getsockname()[1]
-        self.proc = subprocess.Popen([str(exe), "-m", str(model), "-ngl", "99", "-c", "8192", "--port", str(self.port),
-                                      "--jinja", "--log-disable"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                     creationflags=NO_WINDOW)
+        self.key = secrets.token_urlsafe(32)       # only ProfMute may ask it: not other programs, not a web page
+        self.proc = subprocess.Popen([str(exe), "-m", str(model), "-ngl", "99", "-c", "8192", "--host", "127.0.0.1",
+                                      "--port", str(self.port), "--no-webui", "--jinja", "--log-disable"],
+                                     env=dict(os.environ, LLAMA_API_KEY=self.key), stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
         for _ in range(600):
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=2) as r:
@@ -380,7 +371,7 @@ class Chooser:
                 "chat_template_kwargs": {"enable_thinking": False},
                 "logit_bias": [["<|channel>", False]]}    # Gemma 4 can get stuck opening empty "thought" blocks
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/chat/completions", data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json"})
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
         with urllib.request.urlopen(req, timeout=300) as r:
             text = (json.loads(r.read())["choices"][0]["message"].get("content") or "").strip()
         return text.splitlines()[0].strip().strip('"') if text else ""
@@ -491,12 +482,11 @@ def _dots():
     warnings.filterwarnings("ignore", category=FutureWarning)
     import transformers
     transformers.logging.set_verbosity_error()
-    from huggingface_hub import snapshot_download
     from dots_tts.edit_runtime import DotsTtsEditRuntime
     local = MODELS / "dots.tts.edit"
     if not (local / "model.safetensors").is_file():
         say("Downloading dots.tts, which says the clean words (5 GB, first use only)...")
-        snapshot_download(DOTS, local_dir=str(local))
+    downloads.hugging_face_folder(downloads.DOTS, local, PM.download_progress("dots.tts"))
     return DotsTtsEditRuntime.from_pretrained(str(local), precision="bfloat16")
 
 
@@ -507,8 +497,12 @@ def _wav2vec2():
     import torch, torchaudio
     torch.hub.set_dir(str(MODELS / "torch"))           # kept with ProfMute's other models, not in the user's profile
     bundle = torchaudio.pipelines.WAV2VEC2_ASR_LARGE_LV60K_960H
-    if not list((MODELS / "torch").rglob("*.pth")):
+    target = MODELS / "torch" / "checkpoints" / downloads.WAV2VEC2.rsplit("/", 1)[1]      # where torchaudio looks
+    if not target.is_file():
         say("Downloading the word-timing model (1.2 GB, first use only)...")
+    pin = downloads.FILES[downloads.WAV2VEC2]
+    if not downloads.right(target, pin):
+        downloads.get(downloads.WAV2VEC2, target, pin, PM.download_progress("the word-timing model"))
     model = bundle.get_model().to("cuda").eval()
     return bundle, model
 

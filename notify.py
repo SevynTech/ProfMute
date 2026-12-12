@@ -22,6 +22,12 @@ class NotifyError(Exception):
     pass
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: the login would go along to wherever it points, and the message would get lost."""
+    def redirect_request(self, *_):
+        return None
+
+
 def server_url(text):
     """What was typed -> a base address: "ntfy.example.com" -> "https://ntfy.example.com"; empty -> ntfy.sh."""
     text = (text or "").strip().rstrip("/")
@@ -59,9 +65,12 @@ def publish(cfg, title, message, priority=NORMAL, tags=(), product="ProfMute"):
         headers["Authorization"] = "Bearer " + cfg["password"].strip()
     req = urllib.request.Request(server_url(cfg["server"]) + "/", data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=TIMEOUT) as r:
             r.read()
     except urllib.error.HTTPError as e:
+        if 300 <= e.code < 400:
+            raise NotifyError(f"The ntfy server says it has moved to {e.headers.get('Location') or 'another address'}: "
+                              f"type that address as the server.") from None
         if e.code in (401, 403):
             raise NotifyError("The ntfy server refused: check the user name and password or access token "
                               "(this topic may need them).") from None

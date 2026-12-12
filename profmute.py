@@ -29,8 +29,13 @@ import argparse, bisect, gc, hashlib, json, os, re, secrets, shutil, subprocess,
 from collections import Counter
 from pathlib import Path
 
-__version__ = "2.0.0"
+import downloads
+
+__version__ = "2.0.1"
 HERE = Path(__file__).resolve().parent
+# Programs (ffmpeg and the like) are only run from where they are installed: without this, Windows looks in the current
+# folder first. The programs started from here inherit it.
+os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
 
 # --- make the pip-installed CUDA DLLs visible (Windows) ---
 site = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
@@ -175,7 +180,9 @@ DEFAULT_VOICE_MODELS = """# ProfMute voice model list: AI models that remove the
 # One model per line:   name | architecture | weights address | settings address
 # The first line is the default. A model downloads itself into the "voice-models" folder next to
 # ProfMute the first time it is used. architecture is mel_band_roformer or bs_roformer.
-Kim MelBand RoFormer | mel_band_roformer | https://huggingface.co/KimberleyJSN/melbandroformer/resolve/main/MelBandRoformer.ckpt | https://raw.githubusercontent.com/ZFTurbo/Music-Source-Separation-Training/5a3e16d1f7e6ac489bddbeb25069595527e170ce/configs/KimberleyJensen/config_vocals_mel_band_roformer_kj.yaml
+# The two models below are checked against their SHA-256 checksums before they are used (downloads.py). A model you
+# add yourself cannot be checked, so add only ones you trust; its addresses must start with https.
+Kim MelBand RoFormer | mel_band_roformer | https://huggingface.co/KimberleyJSN/melbandroformer/resolve/ac9b0614ab3cd7f77219e18ba494dfd93956c348/MelBandRoformer.ckpt | https://raw.githubusercontent.com/ZFTurbo/Music-Source-Separation-Training/5a3e16d1f7e6ac489bddbeb25069595527e170ce/configs/KimberleyJensen/config_vocals_mel_band_roformer_kj.yaml
 viperx BS RoFormer | bs_roformer | https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/model_bs_roformer_ep_317_sdr_12.9755.ckpt | https://raw.githubusercontent.com/ZFTurbo/Music-Source-Separation-Training/5a3e16d1f7e6ac489bddbeb25069595527e170ce/configs/viperx/model_bs_roformer_ep_317_sdr_12.9755.yaml
 """
 VOICE_DIR = HERE / "voice-models"
@@ -287,23 +294,24 @@ def voice_model_files(name):
     return folder / "model.ckpt", folder / "settings.yaml"
 
 
-def fetch(url, dest, label):
-    """Download url to dest, showing progress; nothing is left behind if it fails."""
-    import urllib.request
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_name(dest.name + ".part")
-    request = urllib.request.Request(url, headers={"User-Agent": "ProfMute"})
-    with urllib.request.urlopen(request, timeout=60) as r, open(part, "wb") as f:
-        total, done, shown = int(r.headers.get("Content-Length") or 0), 0, -1
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
-            done += len(chunk)
-            if total > 5e6 and done * 100 // total != shown:
-                shown = done * 100 // total
-                print(f"\r    downloading {label}: {shown:3d}% of {total / 1e9:.1f} GB", end="", flush=True)
-    if total > 5e6:
-        print()
-    os.replace(part, dest)
+def download_progress(label):
+    """For downloads.py's tell(): the progress line of a big download (the window shows it too)."""
+    def tell(done, total):
+        if total > 5e6:
+            print(f"\r    downloading {label}: {done * 100 // total:3d}% of {total / 1e9:.1f} GB", end="", flush=True)
+            if done >= total:
+                print()
+    return tell
+
+
+def fetch_voice_file(url, dest, label):
+    """One of a voice model's files: the ones ProfMute knows are checked (also when they are here already)."""
+    pin = downloads.FILES.get(url)
+    if downloads.right(dest, pin) if pin else dest.is_file():
+        return
+    if not pin:
+        print(f"    Note: {label} is not one of ProfMute's own models, so its download cannot be checked.")
+    downloads.get(url, dest, pin, download_progress(label))
 
 
 def download_size(url):
@@ -335,12 +343,15 @@ class VoiceRemover:
             raise ValueError(f"no voice model called {name!r} in voice-models.txt")
         _, architecture, weights_url, settings_url = entry
         weights, settings = voice_model_files(name)
-        if not settings.is_file():
-            fetch(settings_url, settings, f"{name} settings")
-        if not weights.is_file():
-            fetch(weights_url, weights, name)
+        fetch_voice_file(settings_url, settings, f"{name} settings")
+        fetch_voice_file(weights_url, weights, name)
+
+        class Settings(yaml.SafeLoader):
+            """Plain values only, and the tuples these settings files have."""
+        Settings.add_constructor("tag:yaml.org,2002:python/tuple",
+                                 lambda loader, node: tuple(loader.construct_sequence(node)))
         with open(settings, encoding="utf-8") as f:
-            cfg = yaml.load(f, Loader=yaml.FullLoader)
+            cfg = yaml.load(f, Loader=Settings)
         from voice_separation import build_model
         self.model = build_model(architecture, dict(cfg["model"]))
         state = torch.load(weights, map_location="cpu", weights_only=True)
@@ -802,11 +813,7 @@ def list_models():
             if repo is None:
                 info["problem"] = "unknown model name"
             else:
-                try:
-                    utils.download_model(name, local_files_only=True)
-                    info["downloaded"] = True
-                except Exception:
-                    pass
+                info["downloaded"] = downloads.whisper_here(name)
                 try:
                     from huggingface_hub import HfApi
                     files = HfApi().model_info(repo, files_metadata=True, timeout=6).siblings
@@ -831,11 +838,15 @@ def load_model(name, want):
         gpu = False
     if want == "cuda" and not gpu:
         sys.exit("--device cuda: no NVIDIA GPU was found")
+    try:
+        files = downloads.whisper(name)
+    except Exception as e:
+        sys.exit(f"could not load the model '{name}': {first_line(e)}")
     why = "no NVIDIA GPU found"
     if gpu:
         try:
             kind = "float16" if "float16" in ctranslate2.get_supported_compute_types("cuda") else "default"
-            model = WhisperModel(name, device="cuda", compute_type=kind)
+            model = WhisperModel(files, device="cuda", compute_type=kind)
             # the GPU libraries are only loaded on first use, so use it once before trusting it
             list(model.transcribe(np.zeros(SR, dtype=np.float32), language="en")[0])
             return model, "the NVIDIA GPU"
@@ -845,7 +856,7 @@ def load_model(name, want):
             print(f"    The NVIDIA GPU could not be used: {first_line(e)}")
             why = "the NVIDIA GPU could not be used"
     try:
-        model = WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=max(2, (os.cpu_count() or 4) // 2))
+        model = WhisperModel(files, device="cpu", compute_type="int8", cpu_threads=max(2, (os.cpu_count() or 4) // 2))
     except Exception as e:
         sys.exit(f"could not load the model '{name}': {first_line(e)}")
     return model, f"the CPU ({why}). This is much slower; a smaller model such as small.en will help"
@@ -1086,9 +1097,9 @@ def find_subtitle(src, tmp):
 
 def find_subsync():
     """SubSync (it puts subtitles in step with their movie; it comes with ProfMute): (its Python, subsync.py), from
-    SUBSYNC_DIR, where its installer puts it, or its project folder (development). None when it is not there."""
+    SUBSYNC_DIR, where its installer puts it, or next to this program's folder. None when it is not there."""
     for d in (os.environ.get("SUBSYNC_DIR"), Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "SubSync",
-              r"C:\Projects\SubSync"):
+              HERE.parent / "SubSync"):
         if not d or not (Path(d) / "subsync.py").exists():
             continue
         for py in (Path(d) / ".venv" / "Scripts" / "python.exe", Path(d) / ".venv" / "bin" / "python"):

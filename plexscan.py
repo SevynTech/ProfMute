@@ -47,13 +47,23 @@ def server_url(text):
     return f"{u.scheme}://{host}:{port}"
 
 
+class _SameServer(urllib.request.HTTPRedirectHandler):
+    """A redirect is only followed on the same server: the token would go along to any other."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+        if (new.hostname, new.port) != (old.hostname, old.port) or (new.scheme != old.scheme and new.scheme != "https"):
+            raise PlexError(f"Plex was not asked: {old.netloc} sends on to another address, {new.scheme}://{new.netloc}. If "
+                            f"that is your server, type that address instead.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _get(url, token, path, params=None, product="ProfMute"):
     q = urllib.parse.urlencode(params or {}, quote_via=urllib.parse.quote)
     req = urllib.request.Request(server_url(url) + path + ("?" + q if q else ""), headers={
         "X-Plex-Token": token.strip(), "Accept": "application/xml", "X-Plex-Product": product,
         "X-Plex-Client-Identifier": f"{product.lower()}-{uuid.getnode():x}"})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        with urllib.request.build_opener(_SameServer()).open(req, timeout=TIMEOUT) as r:
             return r.read()
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):

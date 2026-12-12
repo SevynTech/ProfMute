@@ -216,6 +216,23 @@ end;
 var
   RemoveEverything: Boolean;
 
+// Only what the program itself writes, by name, and then its folder if nothing else is in it: the folder was chosen
+// by the user, so it may hold things of theirs (an edition saved there, say).
+procedure RemoveOwnFiles();
+var
+  App: String;
+begin
+  App := AddBackslash(ExpandConstant('{app}'));
+  DelTree(App + 'log', True, True, True);
+  DelTree(App + 'review', True, True, True);
+  DeleteFile(App + 'profmute_gui.json');
+  DeleteFile(App + 'words.txt');
+  DeleteFile(App + 'models.txt');
+  DeleteFile(App + 'voice-models.txt');
+  DeleteFile(App + 'waiting.json');
+  RemoveDir(ExpandConstant('{app}'));
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   FindRec: TFindRec;
@@ -237,7 +254,7 @@ begin
     RegDeleteKeyIncludingSubkeys(HKCU, OwnKey);
   if not RemoveEverything then
     Exit;
-  DelTree(ExpandConstant('{app}'), True, True, True);
+  RemoveOwnFiles();
   Hub := ExpandConstant('{%USERPROFILE}') + '\.cache\huggingface\hub\';
   if FindFirst(Hub + 'models--Systran--faster-whisper-*', FindRec) then
   try
@@ -264,4 +281,5 @@ Type: filesandordirs; Name: "{app}\__pycache__"
 Type: filesandordirs; Name: "{app}\voice_separation\__pycache__"
 Type: filesandordirs; Name: "{app}\launcher\__pycache__"
 Type: files; Name: "{app}\setup-log.txt"
+Type: files; Name: "{app}\checked-files.json"
 Type: files; Name: "{app}\waiting.json"
