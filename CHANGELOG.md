@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 - 2026-12-11
+## 2.0.0 - 2026-12-12
 
 The biggest update yet: a main window with your Plex libraries, a queue, FamilyCut support, SubSync, a
 review screen for the choices in every ProfMute Edition, and editions written again without listening.
