@@ -235,6 +235,12 @@ narrows the list to what was left in, what was said differently, or your own cho
 from the edition's log, so it works for every ProfMute Edition that still has its log, the ones
 made before this version too.
 
+For a movie FamilyCut sent, **Review...** is in ProfMute's window for FamilyCut, in the same place:
+it shows what was muted in the movie's FamilyCut Edition, and **Hear it in the FamilyCut Edition**
+plays each spot there (a spot in a scene that was cut out is marked, and only the original has
+it). To change a choice, press Start again (ProfMute uses what it heard before), change it in the
+transcript, and make the FamilyCut Edition again in FamilyCut.
+
 ![Reviewing the choices in a ProfMute Edition: each muted word with its time and why, and buttons to hear it in the edition or in the original](docs/profmute-review.png)
 
 ProfMute keeps what it heard for each ProfMute Edition it writes (in its `review` folder, a few
@@ -681,8 +687,16 @@ the `voice-models` folder the first time it is used. The first line of the file 
 - `<edition name>.en.srt`: the subtitles with the words deleted (or, with **Speak a clean word**, the
   spoken word in their place). The lines and their timing are the original file's (after SubSync, if
   it put them in step), shifted only when the whole file runs early or late. Media players and Plex
-  pick it up by its name. **The subtitle tracks inside the clean `.mkv` are copies of the originals
-  and still contain the words**, so select the `.srt` when watching.
+  pick it up by its name. The movie's own English subtitle tracks (and tracks that say no language)
+  are left out of the clean `.mkv`, as they would still show the words. Its forced English subtitles
+  (the few lines shown on their own, for scenes in another language) are kept when they are text, with
+  each swear replaced by a clean word so the line still makes sense ("Get the hell out" -> "Get the
+  heck out"). The word comes from your word list's `[replacements]` if it has one, else Gemma chooses
+  it from the line, as for **Speak a clean word** (only when Gemma is on your PC already and there is
+  an NVIDIA graphics card), else a plain word by the swear (heck, crap, freaking, jerk...). The log
+  lists each one under FORCED SUBTITLES. Forced subtitles that are pictures cannot be changed and are
+  left out.
+  Subtitle tracks in other languages are copied as they are.
 - `<movie>.profmute.txt`, next to the ProfMute Edition unless you chose the log folder: every muted
   spot with its time and length, how conflicts were settled, anything `UNRESOLVED`, and the
   settings used.

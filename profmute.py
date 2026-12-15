@@ -31,7 +31,7 @@ from pathlib import Path
 
 import downloads, logins
 
-__version__ = "2.0.1"
+__version__ = "2.0.2"
 HERE = Path(__file__).resolve().parent
 # Programs (ffmpeg and the like) are only run from where they are installed: without this, Windows looks in the current
 # folder first. The programs started from here inherit it.
@@ -450,13 +450,106 @@ def track_info(src, audio_index):
     """(all streams, the audio track, its channel names or None) of a movie."""
     streams = json.loads(run([FFPROBE, "-v", "error", "-show_entries",
                               "stream=index,codec_type,codec_name,channels,channel_layout,sample_rate,bits_per_raw_sample:"
-                              "stream_disposition", "-of", "json", str(src)]).stdout)["streams"]
+                              "stream_disposition:stream_tags=language", "-of", "json", str(src)]).stdout)["streams"]
     audio = [s for s in streams if s["codec_type"] == "audio"]
     if audio_index >= len(audio):
         sys.exit(f"the movie has no audio track number {audio_index}")
     track = audio[audio_index]
     layout = track.get("channel_layout", "")
     return streams, track, channel_names(layout, int(track["channels"])) if layout else None
+
+
+def english_subtitles(stream):
+    """A subtitle track inside the movie that is English, or says no language (most often English)."""
+    lang = ((stream.get("tags") or {}).get("language") or "").lower()
+    return stream["codec_type"] == "subtitle" and lang in ("", "und", "eng", "en")
+
+
+def forced_tracks(src, streams):
+    """The movie's forced English subtitle tracks in text: only the lines for scenes in another language.
+    -> {stream index: cues}. A forced track in pictures cannot be read (or cleaned), so it is not here."""
+    tracks = {}
+    with tempfile.TemporaryDirectory(prefix="profmute-forced-") as tmp:
+        for s in streams:
+            if not english_subtitles(s) or not (s.get("disposition") or {}).get("forced") or \
+                    s.get("codec_name") not in TEXT_SUBS:
+                continue
+            raw = os.path.join(tmp, f"forced-{s['index']}.srt")
+            done = subprocess.run([FFMPEG, "-v", "error", "-y", "-i", str(src), "-map", f"0:{s['index']}", "-f", "srt",
+                                   raw], capture_output=True)
+            if not done.returncode and os.path.isfile(raw):
+                tracks[s["index"]] = parse_srt(raw)
+    return tracks
+
+
+def forced_lines(cues):
+    """The lines of a forced subtitle track with a word on the list, for choosing clean words: nobody says them in
+    English, so they are written, not spoken, and a clean word keeps the line making sense ("Get the hell out" ->
+    "Get the heck out"). -> [(cue number, [hit number, ...], line with those swears in [brackets], [swear, ...])]
+    A cut-off word ("What the f...") is not given one: it is deleted, as in the subtitle file."""
+    out = []
+    for k, (_, _, text) in enumerate(cues):
+        pieces, hits = cue_scan(text)
+        full = {i: (h, n) for h, (i, n, label) in enumerate(hits) if not label.endswith("...")}
+        if not full:
+            continue
+        words, numbers, swears, skip = [], [], [], set()
+        for i, (_, piece) in enumerate(pieces):
+            if i in skip:
+                continue
+            word = TAGS.sub("", piece)
+            if i in full:
+                h, n = full[i]
+                skip.update(range(i, i + n))
+                for j in range(i + 1, i + n):
+                    word += ("" if isinstance(pieces[j][1], Glued) else " ") + TAGS.sub("", pieces[j][1])
+                core = re.sub(r"[^\w']+$", "", word)
+                lead = re.match(r"^[^\w']*", core).group(0)
+                swears.append(core[len(lead):])
+                numbers.append(h)
+                word = f"{lead}[{core[len(lead):]}]{word[len(core):]}"
+            if words and isinstance(piece, Glued):
+                words[-1] += word
+            else:
+                words.append(word)
+        out.append((k, numbers, " ".join(words), swears))
+    return out
+
+
+def forced_words(tracks, gemma):
+    """Clean words for the forced subtitles' swears: the word list's [replacements], then Gemma's (gemma: may it be
+    used; it needs the graphics card to itself), else a plain word ("hell" -> "heck").
+    -> ({stream index: {(cue number, hit number): clean word}}, lines for the log)"""
+    import speak
+    todo = [(index, k, numbers, line, swears) for index, cues in tracks.items()
+            for k, numbers, line, swears in forced_lines(cues)]
+    if not todo:
+        return {}, []
+    chosen = speak.choose_for_lines([(line, swears) for *_, line, swears in todo], sys.modules[__name__], gemma)
+    swaps, log = {}, []
+    for (index, k, numbers, line, swears), (picks, by) in zip(todo, chosen):
+        for h, p in zip(numbers, picks):
+            swaps.setdefault(index, {})[(k, h)] = p
+        said = ", ".join(f"{sw} -> {p} ({b})" for sw, p, b in zip(swears, picks, by))
+        log.append(f"{stamp(tracks[index][k][0])}  {said}  |  {line}")
+    return swaps, log
+
+
+def forced_subtitles(tracks, swaps, streams, tmp):
+    """The forced English subtitle tracks cleaned: each swear swapped for its clean word (see forced_words), a
+    cut-off one deleted. -> ({stream index: (cleaned .srt, words swapped, words deleted)}, the streams that stay:
+    all but the English subtitle tracks, plus those cleaned ones). A track left with no lines goes too."""
+    forced = {}
+    for index, cues in tracks.items():
+        spoken = swaps.get(index, {})
+        text, deleted, _ = clean_srt(cues, spoken)
+        if not text.strip():
+            continue
+        path = os.path.join(tmp, f"forced-{index}-clean.srt")
+        Path(path).write_text(text + "\n", encoding="utf-8")
+        forced[index] = (path, len(spoken), deleted)
+    kept = [s for s in streams if not english_subtitles(s) or s["index"] in forced]
+    return forced, kept
 
 
 FRONT = ("FL", "FR", "FLC", "FRC")   # where some mixes leak dialogue besides the centre
@@ -502,8 +595,11 @@ def work_folder(parent):
 
 
 def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_front=(), voice=None, speaking=None,
-                      sound_only=False):
-    """Write the ProfMute Edition: every stream of the movie copied as it is, except the cleaned audio track.
+                      sound_only=False, forced=None):
+    """Write the ProfMute Edition: every stream of the movie copied as it is, except the cleaned audio track (and
+    the movie's own English subtitle tracks, left out: the clean subtitles are a file next to the edition; a forced
+    one in text is kept, cleaned with clean words: forced = (forced_tracks(), forced_words()'s swaps), chosen before
+    the writing, or here with plain words when None).
     sound_only: only the cleaned track instead, lossless (FLAC), sample 0 = the track's first sample (--sound-only:
     FamilyCut cuts its scenes from it and encodes the sound once, itself).
 
@@ -594,19 +690,46 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
             run(cmd + ["-i", raw, "-map", "0:a:0", "-c:a", "flac", "-f", "matroska", str(part)])
             os.replace(part, out)
             return how
-        # every stream of the movie in its own order, the cleaned track taken from the edited file instead
+        # every stream of the movie in its own order, the cleaned track taken from the edited file instead. The
+        # movie's own English subtitle tracks still show the words: a forced one in text (the lines for scenes in
+        # another language) is kept, each swear swapped for a clean word (chosen before, see forced_words); the others are left out (the clean
+        # subtitles are written next to the edition instead; a picture track cannot be cleaned)
+        tracks, swaps = forced if forced is not None else (forced_tracks(src, streams), None)
+        if swaps is None:
+            swaps = forced_words(tracks, False)[0]
+        forced, kept = forced_subtitles(tracks, swaps, streams, tmp)
+        dropped = sum(1 for s in streams if english_subtitles(s)) - len(forced)
+        if dropped:
+            how += f" The movie's own English subtitle track(s) left out ({dropped}), as they would still show the words."
+        if forced:
+            swapped, deleted = sum(f[1] for f in forced.values()), sum(f[2] for f in forced.values())
+            how += " Its forced English subtitles (the lines for scenes in another language) kept, cleaned: " + \
+                   (f"{swapped} word(s) replaced with clean ones" + (f", {deleted} cut-off word(s) deleted" if deleted else "")
+                    if swapped or deleted else "nothing to change") + "."
+        streams = [s for s in streams if s in kept]
         position = next(i for i, s in enumerate(streams) if s is track)
         cmd = [FFMPEG, "-y", "-i", str(src), "-f", fmt, "-ar", str(rate)]
         cmd += ["-ch_layout", layout] if names else ["-ac", str(channels)]
         cmd += ["-i", raw]
+        cleaned = {}                                  # stream index -> input number of its cleaned copy
+        for index, (path, *_) in forced.items():
+            cleaned[index] = 2 + len(cleaned)
+            cmd += ["-i", path]
         for i, s in enumerate(streams):
-            cmd += ["-map", "1:a:0" if i == position else f"0:{s['index']}"]
+            cmd += ["-map", "1:a:0" if i == position else f"{cleaned[s['index']]}:s:0" if s["index"] in cleaned
+                    else f"0:{s['index']}"]
         # naming any stream's metadata switches off ffmpeg's automatic copy for all of them, so name each one
         for i, s in enumerate(streams):
             cmd += [f"-map_metadata:s:{i}", f"0:s:{s['index']}"]
         flags = "+".join(k for k, v in (track.get("disposition") or {}).items() if v == 1) or "0"
         cmd += ["-map_metadata", "0", "-map_chapters", "0", "-c", "copy", f"-disposition:a:{audio_index}", flags,
-                f"-c:a:{audio_index}", "aac", f"-b:a:{audio_index}", "384k", "-f", "matroska", str(part)]
+                f"-c:a:{audio_index}", "aac", f"-b:a:{audio_index}", "384k"]
+        subs = [s for s in streams if s["codec_type"] == "subtitle"]
+        for k, s in enumerate(subs):                  # a cleaned copy: the original's forced/default flags
+            if s["index"] in cleaned:
+                cmd += [f"-c:s:{k}", "srt", f"-disposition:s:{k}", "+".join(
+                    f for f, v in (s.get("disposition") or {}).items() if v == 1) or "0"]
+        cmd += ["-f", "matroska", str(part)]
         run(cmd)
         os.replace(part, out)
     finally:
@@ -2165,7 +2288,11 @@ def main():
     usable_cues = cues if state["usable"] else []
     hits, conflict_lines, unresolved = [tuple(h) for h in state["hits"]], state["conflict_lines"], state["unresolved"]
     decided = {int(k): v for k, v in state["decided"].items()}
-    out_srt, model_name = Path(state["out_srt"]), state["model"]
+    model_name = state["model"]
+    if not (a.from_review and not a.out_srt and Path(state["out_srt"]).parent.resolve() != out.parent.resolve()):
+        out_srt = Path(state["out_srt"])     # as settled when listening (it may be "<edition>.clean.en.srt")
+    # else: written from a review into another place (FamilyCut's language-only edition): the clean subtitles go next
+    # to this edition, not where the listening first meant to put them
     unresolved_lines = [f"{stamp(cs)}  {label}  <-  {flat(cues[k][2])}" + (f"  ->  {decided[n]}" if n in decided else "")
                         for n, (cs, _, label, k) in enumerate(unresolved)]
 
@@ -2229,6 +2356,20 @@ def main():
     print("4/4 Writing the clean sound (lossless, for FamilyCut)..." if a.sound_only else
           "4/4 Writing the ProfMute Edition (video copied, only the audio is re-encoded)...")
     voice, trouble, speaking = None, None, None
+    forced, forced_log = None, []
+    if not a.sound_only:      # the forced subtitles' clean words: Gemma (when on this PC) has the graphics card here
+        tracks = forced_tracks(src, track_info(src, a.audio_index)[0])
+        if any(forced_lines(cues) for cues in tracks.values()):
+            import speak, torch
+            gemma = torch.cuda.is_available() and speak.gemma_here()
+            if gemma:
+                model = None          # Whisper is done
+                gc.collect()
+                torch.cuda.empty_cache()
+            swaps, forced_log = forced_words(tracks, gemma)
+            forced = (tracks, swaps)
+        else:
+            forced = (tracks, {})
     if a.speak:
         import torch
         if a.no_separate:
@@ -2262,7 +2403,7 @@ def main():
                       f"the words were silenced instead."
             print("    " + trouble)
     how = write_clean_audio(src, out, a.audio_index, [m[:2] for m in merged], not a.no_fade, not a.all_channels,
-                            also_front, voice, speaking, a.sound_only)
+                            also_front, voice, speaking, a.sound_only, forced)
     print("    " + how)
     spoken_lines = []
     if speaking:
@@ -2291,6 +2432,9 @@ def main():
         if spoken_lines:
             f.write("\nSPOKEN - the clean word said in the actor's voice, or why the word stayed muted:\n"
                     + "\n".join(spoken_lines) + "\n")
+        if forced_log:
+            f.write("\nFORCED SUBTITLES - the clean words written in the movie's forced English subtitles (the lines "
+                    "for scenes in another language):\n" + "\n".join(forced_log) + "\n")
     print("Done:", out)
     if srt_text is None:
         print("No subtitles to clean, so no clean subtitle file was written.")

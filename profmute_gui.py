@@ -21,6 +21,7 @@ import logins  # the settings file, its logins encrypted (the same in all three 
 import profmute  # for its defaults and file lookups; the work itself runs in a separate process
 import plexscan  # the Plex server: asked to scan each new ProfMute Edition's folder
 import editions  # both programs' editions (shared with FamilyCut)
+import fitscreen as fs  # windows that fit the screen at any Windows scaling (shared with FamilyCut and SubSync)
 import libraryview  # the list of movies and shows (shared with FamilyCut)
 import notify  # notifications on your phone through ntfy (shared with FamilyCut)
 
@@ -173,6 +174,9 @@ TIPS = {
     "review": "Look over your choices in the picked movie's ProfMute Edition (as FamilyCut's review screen): every "
               "word muted or said differently, and every one left in, with why, and hear each spot in the ProfMute "
               "Edition or the original. Double-clicking a movie does the same.",
+    "review_fc": "Look over what ProfMute muted in this movie's FamilyCut Edition, the last one made with the language "
+                 "cleaned: every word muted or said differently, and every one left in, with why, and hear each spot "
+                 "in the FamilyCut Edition or the original. With several movies, pick one in the queue list first.",
     "forget": "Delete what ProfMute heard in the picked movies, with your answers (as FamilyCut's Forget the scan): "
               "making the ProfMute Edition again then listens again and asks you again. Use it to start a movie over. "
               "The movies and their ProfMute Editions are not touched, and Review... still shows the choices in an "
@@ -619,8 +623,7 @@ class Transcript:
         dark = app.dark.get()
         win = self.win = tk.Toplevel(app.root)
         win.title(f"ProfMute - transcript of {job['title']}")
-        win.geometry(f"{min(1100, app.root.winfo_screenwidth() - 80)}x{min(760, app.root.winfo_screenheight() - 120)}")
-        win.minsize(640, 400)
+        fs.fit(win, 1100, 760, 640, 400, over=app.root)
         if dark:
             win.configure(background=DARK["bg"])
         box = ttk.Frame(win, padding=12)
@@ -929,10 +932,7 @@ class Transcript:
         entry.bind("<Return>", lambda e: use())
         win.bind("<Escape>", lambda e: win.destroy())
         self.app.title_bar(win)
-        win.update_idletasks()
-        x = self.win.winfo_rootx() + (self.win.winfo_width() - win.winfo_width()) // 2
-        y = self.win.winfo_rooty() + (self.win.winfo_height() - win.winfo_height()) // 3
-        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+        fs.fit_dialog(win, over=self.win)        # over the transcript, on its screen
         entry.focus_set()
         entry.select_range(0, "end")
         self.word_win = win
@@ -1041,21 +1041,32 @@ class Transcript:
 class ChoicesReview:
     """Your choices in a ProfMute Edition already made, to look over (as FamilyCut's review screen): every word that was
     muted or said differently, and every one left in, with why, read from the edition's log. Hear each spot in the
-    ProfMute Edition, to check how it turned out, or in the original."""
+    ProfMute Edition, to check how it turned out, or in the original.
+    For FamilyCut (familycut = {"file", "cuts"} or None when no FamilyCut Edition is there): the same, heard in the
+    FamilyCut Edition (a spot later by the scenes cut before it; one in a scene cut out is marked); changes are made
+    as every FamilyCut change: Start again, then make the FamilyCut Edition again."""
     SHOW = {"Everything": lambda r: True, "Muted or said differently": lambda r: r["result"] != "Left in",
             "Said differently": lambda r: r["result"].startswith("Said"), "Left in": lambda r: r["result"] == "Left in",
             "Your own choices": lambda r: r["mine"]}
 
-    def __init__(self, app, movie, edition, log, item=None):
-        self.app, self.movie, self.edition, self.log, self.item = app, Path(movie), Path(edition), Path(log), item
-        self.kept = review_file(self.movie, self.edition)
-        kept = read_review(self.kept) or {}
-        self.can_change = bool(kept.get("written") and kept.get("words"))
+    def __init__(self, app, movie, edition, log, item=None, familycut=False):
+        self.app, self.movie, self.log, self.item = app, Path(movie), Path(log), item
+        self.fc = familycut is not False
+        if self.fc:
+            self.edition = Path(familycut["file"]) if familycut else None
+            self.cuts = sorted((float(a), float(b)) for a, b in (familycut or {}).get("cuts") or [])
+            self.kept, self.can_change, name = None, False, "FamilyCut Edition"
+        else:
+            self.edition, self.cuts, name = Path(edition), [], "ProfMute Edition"
+            self.kept = review_file(self.movie, self.edition)
+            kept = read_review(self.kept) or {}
+            self.can_change = bool(kept.get("written") and kept.get("words"))
         self.rows, facts = read_log(log)
+        for r in self.rows:
+            r["cut"] = self.edition_time(r["t"]) is None
         win = self.win = tk.Toplevel(app.root)
         win.title(f"ProfMute - your choices: {self.movie.name}")
-        win.geometry("1280x760")
-        win.minsize(820, 480)
+        fs.fit(win, 1280, 760, 640, 400, over=app.root)
         bg = ttk.Style(win).lookup("TFrame", "background")
         if bg:
             win.configure(bg=bg)
@@ -1066,12 +1077,21 @@ class ChoicesReview:
         said = sum(r["result"].startswith("Said") for r in self.rows)
         left = sum(r["result"] == "Left in" for r in self.rows)
         mine = sum(r["mine"] for r in self.rows)
-        made = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.edition.stat().st_mtime))
+        cut = sum(r["cut"] for r in self.rows)
+        if self.edition and self.edition.exists():
+            made = "made " + time.strftime("%Y-%m-%d %H:%M", time.localtime(self.edition.stat().st_mtime))
+        else:
+            self.edition = None
+            made = "is not there now (" + ("make it again in FamilyCut" if self.fc else "moved or deleted") + \
+                   "), so only the original can be heard; the choices below are from the log of when it was made"
         ttk.Label(box, style="Hint.TLabel", wraplength=1230, justify="left", text=(
-            f"The ProfMute Edition made {made}: {muted} spot(s) muted" + (f" ({said} with a clean word said)" if said
-            else "") + f", {left} left in, {mine} of them your own choice. Pick a spot and press Hear (or Space, or "
-            "double-click) to listen to it in the ProfMute Edition and check how it turned out; Hear the original "
-            "plays the same moment from your movie.")).pack(anchor="w", pady=(2, 8))
+            f"The {name} {made}: {muted} spot(s) muted" + (f" ({said} with a clean word said)" if said
+            else "") + f", {left} left in, {mine} of them your own choice" + (f"; {cut} of them in scenes cut out "
+            "(grey)" if cut else "") + f". Pick a spot and press Hear (or Space, or double-click) to listen to it in "
+            f"the {name} and check how it turned out; Hear the original plays the same moment from your movie."
+            + ("\nTo change a choice: close this, press Start (ProfMute uses what it heard before, no listening), "
+               "change it in the transcript, then make the FamilyCut Edition again in FamilyCut." if self.fc else ""))
+            ).pack(anchor="w", pady=(2, 8))
         bar = ttk.Frame(box)
         bar.pack(fill="x", pady=(0, 6))
         ttk.Label(bar, text="Show").pack(side="left")
@@ -1084,12 +1104,13 @@ class ChoicesReview:
         frame = ttk.Frame(box)
         frame.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(frame, columns=("time", "words", "result", "why"), show="headings", selectmode="browse")
-        for key, text, w in (("time", "Time", 100), ("words", "Word(s)", 200), ("result", "In the ProfMute Edition", 170),
+        for key, text, w in (("time", "Time", 100), ("words", "Word(s)", 200), ("result", f"In the {name}", 170),
                              ("why", "Why", 560)):
             self.tree.heading(key, text=text)
             self.tree.column(key, width=w, anchor="w", stretch=key == "why")
         self.tree.tag_configure("left", foreground="#e0a050")
         self.tree.tag_configure("mine", foreground="#7cc4ff")
+        self.tree.tag_configure("cut", foreground="#8a8a8a")
         scroll = ttk.Scrollbar(frame, command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
@@ -1099,22 +1120,26 @@ class ChoicesReview:
         legend = ttk.Frame(box)
         legend.pack(anchor="w", pady=(4, 0))
         for text, colour in (("Left in: you hear it", "#e0a050"), ("Muted or said differently by your own choice",
-                                                                     "#7cc4ff")):
+                                                                     "#7cc4ff")) + ((("In a scene cut out", "#8a8a8a"),)
+                                                                                    if cut else ()):
             tk.Label(legend, text="\u25a0 " + text, foreground=colour, background=bg or None).pack(side="left", padx=(0, 14))
         if facts:
             ttk.Label(box, style="Hint.TLabel", wraplength=1230, justify="left",
                       text="\n".join(f for f in facts if not f.startswith("Clean subtitles:"))).pack(anchor="w", pady=(8, 0))
         acts = ttk.Frame(box)
         acts.pack(fill="x", pady=(10, 0))
-        hear = ttk.Button(acts, text="Hear it in the ProfMute Edition", command=lambda: self.hear(self.edition))
+        hear = ttk.Button(acts, text=f"Hear it in the {name}", command=lambda: self.hear(self.edition))
         hear.pack(side="left")
-        Tooltip(hear, "A few seconds around the picked spot, from the ProfMute Edition: what you will hear in Plex.")
+        if not self.edition:
+            hear.state(["disabled"])
+        Tooltip(hear, f"A few seconds around the picked spot, from the {name}: what you will hear in Plex.")
         orig = ttk.Button(acts, text="Hear the original", command=lambda: self.hear(self.movie))
         orig.pack(side="left", padx=6)
         Tooltip(orig, "The same moment from your movie, as it was.")
         ttk.Button(acts, text="Close", command=win.destroy).pack(side="right")
         change = ttk.Button(acts, text="Change and write again...", command=self.change)
-        change.pack(side="right", padx=(6, 0))
+        if not self.fc:                       # (FamilyCut's: Start again, then make the FamilyCut Edition again)
+            change.pack(side="right", padx=(6, 0))
         if not self.can_change:
             change.state(["disabled"])
         Tooltip(change, "Open the transcript as this ProfMute Edition has it: click a word to mute it or to keep it, "
@@ -1138,7 +1163,8 @@ class ChoicesReview:
         for n, r in enumerate(self.rows):
             if keep(r):
                 self.tree.insert("", "end", iid=str(n), values=(profmute.stamp(r["t"])[:-3], r["words"], r["result"],
-                                 r["why"]), tags=("left",) if r["result"] == "Left in" else ("mine",) if r["mine"] else ())
+                                 r["why"]), tags=("cut",) if r["cut"] else ("left",) if r["result"] == "Left in" else
+                                 ("mine",) if r["mine"] else ())
         self.count.configure(text=f"{len(shown)} of {len(self.rows)}" if len(shown) != len(self.rows)
                              else f"{len(self.rows)} spot(s)")
         first = self.tree.get_children()
@@ -1164,13 +1190,31 @@ class ChoicesReview:
         profmute.save_review(str(self.kept), data)
         self.app.write_again(self.movie, self.edition, self.kept, self.item)
 
+    def edition_time(self, t):
+        """A moment of the movie in the edition: earlier by the scenes cut before it (FamilyCut's); None when it is
+        in a scene cut out."""
+        gone = 0.0
+        for a, b in self.cuts:
+            if t >= b:
+                gone += b - a
+            elif t >= a:
+                return None
+        return t - gone
+
     def hear(self, source):
-        """A few seconds around the picked spot, from the ProfMute Edition or the original."""
+        """A few seconds around the picked spot, from the edition or the original."""
         picked = self.tree.selection()
-        if not picked or not winsound:
+        if not picked or not winsound or not source:
             return
         r = self.rows[int(picked[0])]
-        start, length = max(0.0, r["t"] - 2.0), r["length"] + 4.0
+        at = r["t"]
+        if source == self.edition:
+            at = self.edition_time(at)
+            if at is None:
+                return messagebox.showinfo("ProfMute", "This spot is in a scene cut out of the FamilyCut Edition, so "
+                                           "it is not heard there. Hear the original plays it from your movie.",
+                                           parent=self.win)
+        start, length = max(0.0, at - 2.0), r["length"] + 4.0
 
         def work():
             out = os.path.join(tempfile.gettempdir(), "profmute-review-spot.wav")
@@ -1267,9 +1311,13 @@ class App(ttk.Frame):
         self.split.bind("<B1-Motion>", self.keep_divider, add="+")
         self.split.bind("<ButtonRelease-1>", self.keep_divider, add="+")
         body = self.body = ttk.Frame(self.split)
-        right = ttk.Frame(body, padding=(14, 0, 0, 0), width=440)
-        right.pack(side="right", fill="y")
-        right.pack_propagate(False)
+        wide = int(440 * fs.scale(self))                 # (as wide as at 100 %, for the bigger text)
+        side = fs.ScrollArea(body, width=wide + 18)      # scrolled when the window is too short for all of it
+        side.pack(side="right", fill="y")
+        side.pack_propagate(False)
+        side.grid_propagate(False)
+        right = ttk.Frame(side.inner, padding=(14, 0, 0, 0))
+        right.pack(fill="both", expand=True)
         left = ttk.Frame(body)
         left.pack(side="left", fill="both", expand=True)
         self.view = libraryview.LibraryView(
@@ -1284,29 +1332,26 @@ class App(ttk.Frame):
         self.settings_btn.pack(side="right")
         Tooltip(self.settings_btn, TIPS["settings"])
 
-        self.picked = ttk.Label(right, style="Muted.TLabel", wraplength=410, justify="left")
+        self.picked = ttk.Label(right, style="Muted.TLabel", wraplength=wide - 30, justify="left")
         self.picked.pack(anchor="w")
-        self.subs_note = ttk.Label(right, wraplength=410, justify="left")
+        self.subs_note = ttk.Label(right, wraplength=wide - 30, justify="left")
         self.subs_note.pack(anchor="w", pady=(6, 0))
-        subs_buttons = ttk.Frame(right)
-        subs_buttons.pack(anchor="w", pady=(4, 0))
-        self.subs_btn = ttk.Button(subs_buttons, text="Set subtitle...", command=self.set_subtitle)
-        self.subs_btn.pack(side="left")
-        self.auto_subs_btn = ttk.Button(subs_buttons, text="Find them myself", command=self.clear_subtitle)
-        self.auto_subs_btn.pack(side="left", padx=(6, 0))
+        subs_buttons = fs.Flow(right)                     # (rows that wrap when the panel is narrower than they are)
+        subs_buttons.pack(anchor="w", fill="x", pady=(4, 0))
+        self.subs_btn = subs_buttons.add(ttk.Button(subs_buttons, text="Set subtitle...", command=self.set_subtitle), 0)
+        self.auto_subs_btn = subs_buttons.add(ttk.Button(subs_buttons, text="Find them myself",
+                                                         command=self.clear_subtitle))
         Tooltip(self.subs_btn, TIPS["set_subtitle"])
         Tooltip(self.auto_subs_btn, TIPS["clear_subtitle"])
         self.inputs += [self.subs_btn, self.auto_subs_btn]
 
-        acts = ttk.Frame(right)
-        acts.pack(anchor="w", pady=(16, 0))
-        self.start_btn = ttk.Button(acts, text="Make the ProfMute Edition", style="Big.TButton", command=self.start)
-        self.start_btn.pack(side="left")
+        acts = fs.Flow(right, row_gap=6)
+        acts.pack(anchor="w", fill="x", pady=(16, 0))
+        self.start_btn = acts.add(ttk.Button(acts, text="Make the ProfMute Edition", style="Big.TButton",
+                                             command=self.start), 0)
         Tooltip(self.start_btn, TIPS["start"])
-        self.review_btn = ttk.Button(acts, text="Review...", command=self.review_choices)
-        if not self.fc:
-            self.review_btn.pack(side="left", padx=(8, 0))
-        Tooltip(self.review_btn, TIPS["review"])
+        self.review_btn = acts.add(ttk.Button(acts, text="Review...", command=self.review_choices), 8)
+        Tooltip(self.review_btn, TIPS["review_fc"] if self.fc else TIPS["review"])
         acts2 = ttk.Frame(right)                          # a second row, as FamilyCut's Forget the scan
         self.forget_btn = ttk.Button(acts2, text="Forget what it heard...", command=self.forget_heard)
         if not self.fc:                                   # (FamilyCut's movies: FamilyCut's Forget the scan does it)
@@ -1338,7 +1383,7 @@ class App(ttk.Frame):
                 self.batch_only.append(box)
         self.bar = ttk.Progressbar(right, maximum=1.0)   # the movie being worked on (as in FamilyCut and SubSync)
         self.bar.pack(fill="x", pady=(14, 4))
-        ttk.Label(right, textvariable=self.status, wraplength=410, justify="left").pack(anchor="w")
+        ttk.Label(right, textvariable=self.status, wraplength=wide - 30, justify="left").pack(anchor="w")
 
         ttk.Label(right, text="Queue", style="Head.TLabel").pack(anchor="w", pady=(12, 4))
         self.shutdown = tk.BooleanVar(value=False)    # not one of self.inputs: it can be ticked while working
@@ -1357,8 +1402,9 @@ class App(ttk.Frame):
         Tooltip(self.cancel_btn, TIPS["cancel"])
         qframe = ttk.Frame(right)
         qframe.pack(fill="both", expand=True)
-        self.qtree = ttk.Treeview(qframe, columns=("what", "state"), show="headings", height=5, selectmode="extended")
-        for key, text, w in (("what", "Job", 250), ("state", "State", 150)):
+        self.qtree = ttk.Treeview(qframe, columns=("what", "state"), show="headings", height=2,   # (it fills the
+                                  selectmode="extended")                                       #  room there is)
+        for key, text, w in (("what", "Job", int(240 * fs.scale(self))), ("state", "State", int(140 * fs.scale(self)))):
             self.qtree.heading(key, text=text)
             self.qtree.column(key, width=w, anchor="w")
         qscroll = ttk.Scrollbar(qframe, command=self.qtree.yview)
@@ -1403,7 +1449,9 @@ class App(ttk.Frame):
         win.title("ProfMute - Settings")
         win.transient(self.root)
         win.protocol("WM_DELETE_WINDOW", self.close_settings)
-        outer = ttk.Frame(win, padding=14)
+        area = self.settings_area = fs.ScrollArea(win)     # scrolled when the screen is too small (Close stays in view)
+        area.pack(fill="both", expand=True)
+        outer = ttk.Frame(area.inner, padding=(14, 14, 14, 0))
         outer.pack(fill="both", expand=True)
         tabs = ttk.Notebook(outer)
         tabs.pack(fill="both", expand=True)
@@ -1529,8 +1577,8 @@ class App(ttk.Frame):
         self.inputs.append(beside)
         self.log_widgets = self.row(files, 6, "Log folder", self.log_dir, self.browse_log_dir, tip=TIPS["log_dir"])
 
-        bottom = ttk.Frame(outer)
-        bottom.pack(fill="x", pady=(12, 0))
+        bottom = ttk.Frame(win, padding=(14, 12, 14, 14))
+        bottom.pack(side="bottom", fill="x", before=area)
         self.dark_box = ttk.Checkbutton(bottom, text="Dark mode", variable=self.dark, command=self.dark_changed)
         self.dark_box.pack(side="left")
         Tooltip(self.dark_box, TIPS["dark"])
@@ -1569,10 +1617,7 @@ class App(ttk.Frame):
     def show_settings(self):
         win = self.settings_win
         if win.state() == "withdrawn":
-            win.update_idletasks()
-            x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - win.winfo_reqwidth()) // 2)
-            y = self.root.winfo_rooty() + 60
-            win.geometry(f"+{x}+{y}")
+            fs.fit_dialog(win, self.settings_area, over=self.root)    # over ProfMute's window, and on its screen
             win.deiconify()
             self.title_bar(win)
         win.lift()
@@ -1640,6 +1685,8 @@ class App(ttk.Frame):
 
     def review_choices(self):
         """The picked movie's ProfMute Edition and its log -> the review screen (ChoicesReview)."""
+        if self.fc:
+            return self.review_familycut()
         picked = [(item, movie) for item, movie in self.view.selected()]
         if len(picked) != 1:
             return messagebox.showinfo("ProfMute", "Pick one movie (or one episode) to review.")
@@ -1658,6 +1705,30 @@ class App(ttk.Frame):
                                        "cannot be shown. ProfMute looked in:\n" + "\n".join(str(p.parent) for p in places))
         try:
             ChoicesReview(self, movie, edition, log, item)
+        except OSError as e:
+            messagebox.showerror("ProfMute", f"The log could not be read:\n{e}")
+
+    def review_familycut(self):
+        """For FamilyCut: what ProfMute muted in the movie's FamilyCut Edition (the log of the last write, in FamilyCut's
+        work folder or the log folder) -> the review screen, heard in that edition."""
+        movies = self.fc["movies"]
+        if len(movies) > 1:
+            rows = {row: key for key, row in self.queue_rows.items()}
+            keys = [rows.get(r) for r in self.qtree.selection()]
+            movies = [m for m in movies if os.path.normcase(str(m["movie"])) in keys]
+            if len(movies) != 1:
+                return messagebox.showinfo("ProfMute", "Pick one movie in the queue list on the right to review.")
+        m = movies[0]
+        movie = Path(m["movie"])
+        name = movie.stem + ".profmute.txt"
+        places = [Path(m["out"]).parent / name, Path(self.path(self.log_dir)) / name, HERE / "log" / name]
+        log = next((p for p in places if p.is_file()), None)
+        if log is None:
+            return messagebox.showinfo("ProfMute", f"ProfMute has not cleaned {movie_title(m)} for a FamilyCut Edition "
+                                       "yet, so there is nothing to review. Its choices can be looked over here once "
+                                       "FamilyCut has made the FamilyCut Edition with the language cleaned.")
+        try:
+            ChoicesReview(self, movie, None, log, familycut=m.get("edition"))
         except OSError as e:
             messagebox.showerror("ProfMute", f"The log could not be read:\n{e}")
 
@@ -2203,6 +2274,7 @@ class App(ttk.Frame):
         buttons.grid(row=12, column=0, columnspan=3, sticky="e", pady=(16, 0))
         ttk.Button(buttons, text="Save", command=save).pack(side="left")
         ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="left", padx=(8, 0))
+        fs.fit_dialog(win, over=parent)            # over the window it came from, on its screen
         win.grab_set()
 
     def browse_batch_out(self):
@@ -2614,10 +2686,7 @@ class App(ttk.Frame):
         button(bottom, "back", "◀  Back", lambda: self.answer("back"), bool(info.get("can_go_back"))).pack(side="right")
         win.protocol("WM_DELETE_WINDOW", lambda: self.answer("auto"))
         self.title_bar(win)
-        win.update_idletasks()
-        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
-        y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_height()) // 3
-        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+        fs.fit_dialog(win, over=self.root)       # over ProfMute's window, on its screen
         win.lift()
         win.focus_force()
         self.notify_waiting(f"{number[1] - number[0] + 1} question(s) are waiting for your answers, {movie} first."
@@ -3054,8 +3123,7 @@ def main():
         familycut = load_familycut(sys.argv[2])
     root = tk.Tk()
     root.title(f"ProfMute {profmute.__version__}")
-    root.minsize(1100, 700)
-    root.geometry("1360x880")
+    fs.fit(root, 1360, 880, 900, 560)
     if ICON.is_file():
         root.iconbitmap(default=str(ICON))
     app = App(root, familycut)

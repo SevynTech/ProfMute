@@ -402,23 +402,6 @@ def choose_words(sentences, pm, fixed=()):
         return
     match = lambda hit, mine: next((f for f in fixed if (f[3] == "you") == mine and f[0] < hit[1] and hit[0] < f[1]), None)
 
-    def default(swear):
-        tok = letters(swear).replace("'", "")
-        return next((rep for stem, rep in DEFAULTS if stem in tok), "heck")
-
-    def usable(picks, swears):
-        if picks is None or len(picks) != len(swears):
-            return False
-        for p, sw in zip(picks, swears):
-            ws = p.split()
-            if not ws or len(ws) > max(4, len(sw.split()) + 2):
-                return False
-            if all(letters(w).strip("'") in FILLER for w in ws):       # "anal [shit] mary puppets" -> "is": a garbled line
-                return False
-            if pm.find_hits([(i, i + 0.5, w, *pm.norm(w)) for i, w in enumerate(ws)]):
-                return False
-        return True
-
     for s in todo:
         swears = [" ".join(w[2] for w in s["words"][f:l + 1]) for f, l in s["swears"]]
         s["picks"] = [pm.RULES.replacement(sw) for sw in swears]       # the word list's own choices win
@@ -445,19 +428,88 @@ def choose_words(sentences, pm, fixed=()):
                     if s["picks"][j]:
                         line = _replace_nth(line, j, s["picks"][j])
                 swears = [" ".join(w[2] for w in s["words"][f:l + 1]) for f, l in (s["swears"][j] for j in open_slots)]
-                got = extract(line, gemma.rewrite(line))
-                if not usable(got, swears):
-                    got = extract(line, gemma.rewrite(line, "\n(Rewrite the whole line; replace only the bracketed "
-                                                            "words, with clean words only.)"))
-                if not usable(got, swears):
-                    got = [default(sw) for sw in swears]
-                    by = "a plain default"
-                else:
-                    by = "Gemma"
+                got, by = choose_line(gemma, line, swears, pm)
                 for j, p in zip(open_slots, got):
                     s["picks"][j] = p
                     s["chosen_by"][j] = by
         print()
+
+
+def default_word(swear):
+    """A plain clean word by the swear's stem, for when the model's answer cannot be used."""
+    tok = letters(swear).replace("'", "")
+    return next((rep for stem, rep in DEFAULTS if stem in tok), "heck")
+
+
+def usable(picks, swears, pm):
+    """Can the model's clean words be used: one per swear, short, not garbled, and none of them on the list?"""
+    if picks is None or len(picks) != len(swears):
+        return False
+    for p, sw in zip(picks, swears):
+        ws = p.split()
+        if not ws or len(ws) > max(4, len(sw.split()) + 2):
+            return False
+        if all(letters(w).strip("'") in FILLER for w in ws):       # "anal [shit] mary puppets" -> "is": a garbled line
+            return False
+        if pm.find_hits([(i, i + 0.5, w, *pm.norm(w)) for i, w in enumerate(ws)]):
+            return False
+    return True
+
+
+def choose_line(gemma, line, swears, pm):
+    """Gemma's clean words for the [bracketed] swears of one line (asked twice if need be), else plain ones.
+    -> ([clean word per swear], chosen by)"""
+    got = extract(line, gemma.rewrite(line))
+    if not usable(got, swears, pm):
+        got = extract(line, gemma.rewrite(line, "\n(Rewrite the whole line; replace only the bracketed "
+                                                "words, with clean words only.)"))
+    if not usable(got, swears, pm):
+        return [default_word(sw) for sw in swears], "a plain default"
+    return got, "Gemma"
+
+
+def gemma_here():
+    """Are Gemma and llama.cpp on this PC already (so choosing words downloads nothing)?"""
+    return (MODELS / "gemma" / downloads.GEMMA_FILE).is_file() and (MODELS / "llama" / "llama-server.exe").is_file()
+
+
+def choose_for_lines(lines, pm, gemma=True):
+    """Clean words for lines that are only read, not heard (a movie's forced subtitles: the lines for scenes in
+    another language), so the line still reads right: "Get the [hell] out" -> "Get the heck out".
+    lines = [(line with its swears in [brackets], [swear, ...]), ...] -> [([clean word per swear], [chosen by]), ...]
+    The word list's [replacements] win; Gemma chooses the rest (gemma: may it be used), else a plain word."""
+    global PM
+    PM = pm
+    out = []
+    for line, swears in lines:
+        picks = [pm.RULES.replacement(sw) for sw in swears]
+        out.append((picks, ["word list" if p else None for p in picks]))
+    ask = [k for k, (picks, _) in enumerate(out) if None in picks]
+    if ask and gemma:
+        try:
+            with Chooser() as model:
+                for n, k in enumerate(ask, 1):
+                    print(f"\r    choosing words for the forced subtitles {n}/{len(ask)}", end="", flush=True)
+                    (line, swears), (picks, by) = lines[k], out[k]
+                    open_slots = [j for j, p in enumerate(picks) if p is None]
+                    for j in reversed(range(len(swears))):
+                        if picks[j]:
+                            line = _replace_nth(line, j, picks[j])
+                    got, who = choose_line(model, line, [swears[j] for j in open_slots], pm)
+                    for j, p in zip(open_slots, got):
+                        picks[j], by[j] = p, who
+            print()
+        except Exception as e:     # the plain words below, then
+            print(f"\n    Gemma could not choose the forced subtitles' words ({first_line(e)}); plain ones are used.")
+    for (_, swears), (picks, by) in zip(lines, out):
+        for j, p in enumerate(picks):
+            if p is None:
+                picks[j], by[j] = default_word(swears[j]), "a plain default"
+    return out
+
+
+def first_line(e):
+    return (str(e).strip().splitlines() or [type(e).__name__])[0][:200]
 
 
 def _replace_nth(line, n, text):

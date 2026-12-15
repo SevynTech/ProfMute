@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.0.2 - 2026-12-15
+
+- **The movie's own subtitle tracks.** A ProfMute Edition kept the English subtitle tracks inside the movie as they
+  were, so with those subtitles on, the words still showed. They are now left out of the edition (and tracks that say
+  no language, which are nearly always English); the cleaned `.en.srt` next to the edition is its English subtitles.
+  Forced English subtitles (the lines shown for scenes in another language) are kept when they are text, with each
+  swear replaced by a clean word so the line still makes sense ("Get the hell out" -> "Get the heck out"): your word
+  list's `[replacements]`, else Gemma's choice when it is on your PC, else a plain word; the log lists them. Forced
+  subtitles that are pictures cannot be changed and are left out. Tracks in other languages are copied as before. (Reported on FamilyCut's GitHub,
+  [issue #2](https://github.com/SevynTech/FamilyCut/issues/2).)
+- **For FamilyCut:** when FamilyCut makes an edition where nothing is cut, the cleaned subtitles are now written next
+  to that edition; they stayed in FamilyCut's work folder.
+- **Review... for FamilyCut's movies**, in ProfMute's window for FamilyCut, in the same place as on its own: what was
+  muted in the movie's FamilyCut Edition, with why, to hear there or in the original.
+- **Bigger Windows text and small screens.** With Windows' Scale at 125 % or more, or on a laptop screen, the right
+  side of the window was cut off (the queue could be gone entirely). Now it grows with the text, its buttons wrap, and
+  it scrolls when the window is too short. Each window opens no bigger than the screen it is on, and Settings keeps
+  Close in view.
+- The question windows open over the window they come from, on its screen. They could open on another screen when
+  ProfMute was on a screen to the left of the main one.
+- Comes with SubSync 1.0.2.
+
 ## 2.0.1 - 2026-12-12
 
 A security update. Thank you to MrLeavingCursed on Reddit, who looked through the code and pointed
