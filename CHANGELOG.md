@@ -1,5 +1,15 @@
 # Changelog
 
+## Not released yet: Jellyfin
+
+- **Jellyfin (new, not tested yet).** Settings now has a choice of media server: Plex or Jellyfin. With Jellyfin,
+  editions are named the way Jellyfin lists versions of a movie (`Iron Man (2008) - ProfMute.mkv`, and
+  `<episode> - ProfMute.mkv` for an episode), and after each new edition the Jellyfin server is told about it, with an
+  API key saved encrypted like the Plex token.
+  ProfMute and FamilyCut find editions in either naming, so switching loses none. I don't have a Jellyfin server, so
+  this has not been tested on one: if you try it, please tell me how it went on GitHub. With Plex nothing changes.
+- The **Plex** settings are now called **Libraries**, since they hold both servers.
+
 ## 2.0.2 - 2026-12-15
 
 - **The movie's own subtitle tracks.** A ProfMute Edition kept the English subtitle tracks inside the movie as they

@@ -7,7 +7,7 @@ look and work the same. The same file is in ProfMute, FamilyCut and SubSync: cha
 
 The top bar (the program's name, Movies / TV shows, Find, Show, Add files..., Add folder...) goes in top_frame, with
 room on its right (view.buttons) for the program's own buttons; the list goes in list_frame. The list is read from
-the Plex library folders (no Plex server is asked): each folder in the movie library is a movie, each in the TV
+the library folders (no media server is asked): each folder in the movie library is a movie, each in the TV
 library a show with its seasons and episodes. Movies from elsewhere are added with Add files... / Add folder... and
 are kept at the top of the list (in the program's settings: "extra_files", "extra_folders"). After the program's own
 columns come "<program> Edition" and "<other program> Edition": the date each edition was made, found by
@@ -327,7 +327,7 @@ class LibraryView:
         self.entries = []
         self.fill()
         if not root:
-            return self.note(f"Set your Plex {'movie' if kind == 'movie' else 'TV'} library in Settings to see it "
+            return self.note(f"Set your {'movie' if kind == 'movie' else 'TV'} library in Settings to see it "
                              "here, or add files.")
         self.note("Reading the library...")
 

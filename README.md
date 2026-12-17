@@ -17,7 +17,7 @@ Which words count is up to you: the word list is a plain text file you can chang
 
 Everything runs on your own PC. Nothing about your movies is sent anywhere. ProfMute goes online to
 download the AI models and libraries it runs on, and, only if you choose to set them, to reach your
-own Plex server and an ntfy server for notifications (see [What it connects to](#what-it-connects-to)).
+own Plex or Jellyfin server and an ntfy server for notifications (see [What it connects to](#what-it-connects-to)).
 
 ![ProfMute's main window: the movie library with its subtitles, SubSync column and editions, the buttons, this run's options and the queue on the right](docs/profmute-main.png)
 
@@ -148,8 +148,8 @@ the ProfMute folder and run `tools\uv.exe run python profmute_gui.py`.
 ProfMute's window is a list of your movies and TV shows, with what to do on the right and the
 messages below. It looks and works like [FamilyCut](https://github.com/SevynTech/FamilyCut)'s.
 
-1. **Settings... > Where files go > Plex libraries...**: tell ProfMute where your Plex movie and TV
-   libraries are (see [Plex libraries](#plex-libraries)). The list then shows them: **Movies** or
+1. **Settings... > Where files go > Libraries...**: choose your media server (Plex or Jellyfin) and
+   tell ProfMute where your movie and TV libraries are (see [Plex libraries](#plex-libraries)). The list then shows them: **Movies** or
    **TV shows** at the top, **Find** to look for a title, and **Show** to see only the movies with
    or without a ProfMute Edition, or with a FamilyCut Edition.
 2. **Pick** a movie, or several (Ctrl or Shift, or Ctrl+A for the whole list). In **TV shows**, picking
@@ -312,7 +312,7 @@ folder) gets one named after it, as in `Output\Iron Man (2008)\Iron Man (2008) {
 
 ### Plex libraries
 
-In **Settings... > Where files go**, press **Plex libraries...** and tell ProfMute where four
+In **Settings... > Where files go**, press **Libraries...** and tell ProfMute where four
 folders are: your movie library, the library for movie editions, your TV library and the library
 for TV editions. ProfMute remembers them, and FamilyCut uses the same ones. From then on the list
 shows your libraries, and every ProfMute Edition goes to the right editions library by itself,
@@ -347,13 +347,31 @@ start fresh. ProfMute looks for them again when you switch back to its window (o
 edition columns show what is really there, and "Skip movies that already have a ProfMute Edition"
 only skips the ones that still exist.
 
-Jellyfin and Emby users: point the output folder at a library folder and the ProfMute Editions show
-up after its next scan.
+### With Jellyfin
 
-## Plex server
+New, and **not tested on a Jellyfin server yet**, because I don't have one. If you try it, please tell me how it
+went in an [issue](https://github.com/SevynTech/ProfMute/issues).
+
+Choose **Jellyfin** as the media server (**Settings... > Where files go > Libraries...**). Jellyfin has no edition tags: it lists the files in a movie's
+folder named `<the folder's name> - <label>` as versions of that movie. So with Jellyfin chosen, ProfMute and
+FamilyCut name their editions that way:
+
+```
+Movies\Iron Man (2008)\Iron Man (2008).mkv
+  ->  Clean Movies\Iron Man (2008)\Iron Man (2008) - ProfMute.mkv
+TV Shows\1883\Season 1\1883 S01E01 1883.mkv
+  ->  Clean TV Shows\1883\Season 1\1883 S01E01 1883 - ProfMute.mkv
+```
+
+Without an editions library, the edition goes in the same folder as its original (an episode: in its season
+folder), and Jellyfin offers it as a version of the movie labelled "ProfMute". For that, the original has to be named
+like its folder too (`Iron Man (2008).mkv`, or `Iron Man (2008) - 1080p.mkv`); otherwise Jellyfin lists them as two
+movies. Editions made before keep their names, and both programs find editions in either naming.
+
+## Plex or Jellyfin server
 
 Optional. Plex often does not notice new files on a network drive until its next full library scan,
-which can be hours away. In **Settings... > Where files go > Plex libraries...**, give ProfMute your
+which can be hours away. In **Settings... > Where files go > Libraries...**, give ProfMute your
 server's address and token and press **Test**: after each new ProfMute Edition, ProfMute asks your
 server to scan just that edition's folder, so it shows up within seconds. ProfMute matches its
 folders to the server's by name, so it doesn't matter where the drive is mounted on either side.
@@ -368,6 +386,13 @@ To find your token: in Plex Web, pick any movie, choose **...** > **Get Info** >
 copy the text after `X-Plex-Token=` at the end of the page's address. The address is your server's,
 like `192.168.1.20` (Plex's usual port 32400 is added, or give your own after a colon:
 `192.168.1.20:32401`).
+
+**Jellyfin** (new, not tested yet): choose **Jellyfin** as the media server (in **Settings... > Where files go > Libraries...**) and give your
+server's address and an API key, then press **Test**. After each new edition, ProfMute tells Jellyfin about the new
+file, so it scans just that folder. To make an API key: in Jellyfin, open **Dashboard > API Keys**, press
+**+** and name it (for example "ProfMute"). Like a Plex token, the key is used only with your own server, never written
+to a log, and saved encrypted. The address is your server's, like `192.168.1.20` (Jellyfin's usual port 8096 is
+added, or give your own after a colon); an `https://` address behind a web server is used as you type it.
 
 ## Notifications
 
@@ -682,7 +707,8 @@ the `voice-models` folder the first time it is used. The first line of the file 
   edition keeps it: `{edition-Extended}` becomes `{edition-Extended ProfMute}`. An episode keeps its
   own name and goes in `<show> {edition-ProfMute}\Season N\` (see [Plex libraries](#plex-libraries)
   for where); only an episode with no show folder to go in, or a run writing everything into one
-  output folder, gets `<episode>.clean.mkv`. ProfMute Editions made before 1.6.0 are named
+  output folder, gets `<episode>.clean.mkv`. With Jellyfin chosen, the copy is named
+  `<movie> - ProfMute.mkv` instead (see [With Jellyfin](#with-jellyfin)). ProfMute Editions made before 1.6.0 are named
   `<movie>.clean.mkv`; "Skip movies that already have a ProfMute Edition" knows every name and place.
 - `<edition name>.en.srt`: the subtitles with the words deleted (or, with **Speak a clean word**, the
   spoken word in their place). The lines and their timing are the original file's (after SubSync, if
@@ -726,14 +752,14 @@ ProfMute has no account, no telemetry and no update check. It connects to these 
   which comes with it). When ffmpeg is missing, Windows' own `winget` installs it.
 - **Hugging Face, GitHub and PyTorch's site**, for the AI models, each the first time it is needed. When the window
   opens, it also asks Hugging Face and GitHub how big the models you have not downloaded are, to show their size.
-- **Your own Plex server and an ntfy server**, only if you set them. The Plex token is only ever sent to the Plex
-  server you typed in, and the ntfy login only to the ntfy server you typed in.
+- **Your own Plex or Jellyfin server and an ntfy server**, only if you set them. The Plex token or Jellyfin API key
+  is only ever sent to the server you typed in, and the ntfy login only to the ntfy server you typed in.
 
 **Downloads are checked.** Every AI file is fixed to one exact version and has its SHA-256 checksum in
 [downloads.py](downloads.py); every Python package has its checksum in [uv.lock](uv.lock). A file that does not match
 is deleted and not used. Files already on your PC are checked the same way before they are used.
 
-**Logins are encrypted.** The Plex token and your ntfy topic, user name and password are saved in
+**Logins are encrypted.** The Plex token, the Jellyfin API key and your ntfy topic, user name and password are saved in
 `profmute_gui.json`, in ProfMute's folder, encrypted by Windows for your Windows account on this PC
 (Windows' Data Protection API). On another PC or in another account the file is of no use: there you
 type them in again. The three programs can read each other's, so you only type them in once.

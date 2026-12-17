@@ -6,8 +6,10 @@ Usage:  uv run python profmute.py "C:\\path\\movie.mkv" [--dry] [--srt subs.srt 
                                  [--confirm] [--conflicts ask|auto] [--unresolved ask|leave]
                                  [--no-fade] [--all-channels] [--no-front-check] [--no-separate] [--voice-model NAME]
 Output: "<name> {edition-ProfMute}.mkv" (or --out), in the movie editions library when one is set in the window's
-        "Plex libraries...", else next to the original; a TV episode goes in "<show> {edition-ProfMute}\\Season N\\"
+        "Libraries...", else next to the original; a TV episode goes in "<show> {edition-ProfMute}\\Season N\\"
         under its own name, in the TV editions library or else next to the show's folder (see clean_names).
+        With Jellyfin chosen there: "<name> - ProfMute.mkv", in the same places (an episode: in the same show and
+        season folders of the TV editions library, or next to it).
         Also a log of the muted words,
         <name>.profmute.txt, in a "log" folder next to this program (or --log-dir).
         The original file is never modified.
@@ -29,7 +31,7 @@ import argparse, bisect, gc, hashlib, json, os, re, secrets, shutil, subprocess,
 from collections import Counter
 from pathlib import Path
 
-import downloads, logins
+import downloads, editions, logins
 
 __version__ = "2.0.2"
 HERE = Path(__file__).resolve().parent
@@ -1010,12 +1012,14 @@ def sidecar_srt(src):
     return None
 
 
-# ---------------------------------------------------------------- where a ProfMute Edition goes (Plex-friendly)
-# A clean movie is a Plex edition of the movie: "Iron Man (2008) {edition-ProfMute}.mkv". Plex then lists it as a
-# movie of its own with its own watch progress, instead of a second copy of the original that shows up twice in
-# Continue Watching. Plex has no editions for single episodes, only for a whole show, set on the show's folder:
-# a clean episode goes in "<Show> {edition-ProfMute}\Season N\", under its own name.
-# With the Plex libraries set (in the window: "Plex libraries..."), ProfMute Editions go to the editions libraries.
+# ---------------------------------------------------------------- where a ProfMute Edition goes
+# Named for the media server chosen in the window (Libraries...; editions.py). Plex: a clean movie is a Plex edition
+# of the movie, "Iron Man (2008) {edition-ProfMute}.mkv". Plex then lists it as a movie of its own with its own watch
+# progress, instead of a second copy of the original that shows up twice in Continue Watching. Plex has no editions
+# for single episodes, only for a whole show, set on the show's folder: a clean episode goes in
+# "<Show> {edition-ProfMute}\Season N\", under its own name. Jellyfin: a version of the movie, "Iron Man (2008) -
+# ProfMute.mkv" (a version of an episode: "<episode> - ProfMute.mkv", beside it or in the same show and season folders
+# of the TV editions library). With the libraries set (Libraries...), ProfMute Editions go to the editions libraries.
 
 EDITION = "ProfMute"
 EPISODE = re.compile(r"(?i)\bs(\d{1,3})[ ._-]?e\d{1,4}\b|\b(\d{1,2})x\d{2,3}\b")   # S01E02, s01.e02, 1x02
@@ -1024,7 +1028,7 @@ LIBRARIES = ("movies", "clean_movies", "tv", "clean_tv")                        
 
 
 def load_libraries():
-    """The Plex library folders chosen in the window: {"movies", "clean_movies", "tv", "clean_tv"} (missing = not set)."""
+    """The library folders chosen in the window: {"movies", "clean_movies", "tv", "clean_tv"} (missing = not set)."""
     try:
         saved = logins.read(HERE / "profmute_gui.json").get("libraries") or {}
     except Exception:
@@ -1032,19 +1036,50 @@ def load_libraries():
     return {k: str(saved[k]).strip() for k in LIBRARIES if isinstance(saved.get(k), str) and saved[k].strip()}
 
 
-def load_plex():
-    """The Plex server set in the window ("Plex libraries..."): {"url", "token"}, or {} when not set."""
+def _login(key, fields):
+    """A server login saved in the window (Libraries...): {field: value}, or {} when not all of them are set."""
     try:
-        plex = logins.read(HERE / "profmute_gui.json").get("plex") or {}
+        saved = logins.read(HERE / "profmute_gui.json").get(key) or {}
     except Exception:
         return {}
-    ok = isinstance(plex, dict) and all(isinstance(plex.get(k), str) and plex[k].strip() for k in ("url", "token"))
-    return {"url": plex["url"].strip(), "token": plex["token"].strip()} if ok else {}
+    ok = isinstance(saved, dict) and all(isinstance(saved.get(k), str) and saved[k].strip() for k in fields)
+    return {k: saved[k].strip() for k in fields} if ok else {}
 
 
-def tell_plex(out):
-    """A ProfMute Edition was written: ask the Plex server, when one is set, to scan its folder so it shows up at once.
-    Never fails the job: the copy is made either way."""
+def load_plex():
+    """The Plex server set in the window (Libraries...): {"url", "token"}, or {} when not set."""
+    return _login("plex", ("url", "token"))
+
+
+def load_jellyfin():
+    """The Jellyfin server set in the window (Libraries...): {"url", "key"}, or {} when not set."""
+    return _login("jellyfin", ("url", "key"))
+
+
+def media_server():
+    """"plex" or "jellyfin": the media server chosen in the window (Libraries...), which decides how ProfMute Editions
+    are named (editions.py) and which server is told about them. Plex until Jellyfin is chosen."""
+    try:
+        return "jellyfin" if logins.read(HERE / "profmute_gui.json").get("media_server") == "jellyfin" else "plex"
+    except Exception:
+        return "plex"
+
+
+def tell_server(out):
+    """A ProfMute Edition was written: tell the media server chosen in the window, when one is set, so it shows up at
+    once (Plex scans its folder; Jellyfin is told about the file). Never fails the job: the copy is made either way."""
+    if media_server() == "jellyfin":
+        server = load_jellyfin()
+        if not server:
+            return
+        import jellyfin
+        try:
+            said = jellyfin.scan(server["url"], server["key"], out, "ProfMute")
+            print(said or "Jellyfin: the ProfMute Edition is not in one of the server's libraries, so Jellyfin was "
+                          "not told about it.")
+        except jellyfin.JellyfinError as e:
+            print(f"Jellyfin could not be told about the ProfMute Edition: {e}")
+        return
     plex = load_plex()
     if not plex:
         return
@@ -1137,15 +1172,30 @@ def _movie_folders(src, libs):
     return [src.stem.rstrip(". ") or src.stem]
 
 
-def clean_names(src, libraries=None, out_dir=None, keep_layout=False, root=None):
-    """Where the ProfMute Edition of src goes (first), then the other places a ProfMute Edition of it may already be (for
-    "skip movies that already have a ProfMute Edition"). out_dir: the batch's output folder (keep_layout: the folders
-    below root, the folder that was added, are made again inside it); else the editions library, else beside it."""
+def clean_names(src, libraries=None, out_dir=None, keep_layout=False, root=None, style=None):
+    """Where the ProfMute Edition of src goes (first), then the other places a ProfMute Edition of it may already be, in
+    either naming (for "skip movies that already have a ProfMute Edition"). out_dir: the batch's output folder
+    (keep_layout: the folders below root, the folder that was added, are made again inside it); else the editions
+    library, else beside it. style: "plex" or "jellyfin" (default: the media server chosen in the window)."""
     src, libs = Path(src), libraries or {}
+    style = style or media_server()
     if is_episode(src, libs):
         show, name, below = _show(src, libs)
         file = src.stem + ".mkv"
-        if out_dir and not keep_layout:
+        jf = editions.with_edition(src.stem, EDITION, "jellyfin") + ".mkv"      # a version of the episode
+        if style == "jellyfin":
+            if out_dir and keep_layout and name:
+                base = Path(out_dir)
+                if root and show and inside(show, root) and _key(show) != _key(root):
+                    base = base.joinpath(*_parts(show.parent, root))
+                first = base.joinpath(name, *below, jf)
+            elif out_dir:
+                first = Path(out_dir) / jf
+            elif libs.get("clean_tv") and name:
+                first = Path(libs["clean_tv"]).joinpath(name, *below, jf)
+            else:
+                first = src.with_name(jf)
+        elif out_dir and not keep_layout:
             first = Path(out_dir) / (src.stem + ".clean.mkv")       # all in one folder: no show folder to mark
         elif out_dir and name:
             base = Path(out_dir)
@@ -1161,23 +1211,28 @@ def clean_names(src, libraries=None, out_dir=None, keep_layout=False, root=None)
         else:
             first = src.with_name(src.stem + ".clean.mkv")
         others = [show.parent.joinpath(with_edition(show.name), *below, file)] if show else []
+        others.append(src.with_name(jf))
         if libs.get("clean_tv") and name:
-            others.append(Path(libs["clean_tv"]).joinpath(with_edition(name), *below, file))
+            others += [Path(libs["clean_tv"]).joinpath(with_edition(name), *below, file),
+                       Path(libs["clean_tv"]).joinpath(name, *below, jf)]
     else:
-        file = with_edition(src.stem) + ".mkv"
+        def named(folder, how=style):
+            return Path(folder) / (editions.movie_stem(src.stem, Path(folder).name, EDITION, how) + ".mkv")
         if out_dir and keep_layout and root and inside(src.parent, root) and _key(src.parent) != _key(root):
-            first = Path(out_dir).joinpath(*_parts(src.parent, root), file)
+            first = named(Path(out_dir).joinpath(*_parts(src.parent, root)))
         elif out_dir and keep_layout:
-            first = Path(out_dir) / (src.stem.rstrip(". ") or src.stem) / file
+            first = named(Path(out_dir) / (src.stem.rstrip(". ") or src.stem))
         elif out_dir:
-            first = Path(out_dir) / file
+            first = Path(out_dir) / (editions.movie_stem(src.stem, "", EDITION, style) + ".mkv")
         elif libs.get("clean_movies"):
-            first = Path(libs["clean_movies"]).joinpath(*_movie_folders(src, libs), file)
+            first = named(Path(libs["clean_movies"]).joinpath(*_movie_folders(src, libs)))
         else:
-            first = src.with_name(file)
-        others = [src.with_name(file)]
-        if libs.get("clean_movies"):
-            others.append(Path(libs["clean_movies"]).joinpath(*_movie_folders(src, libs), file))
+            first = named(src.parent)
+        others = []
+        for how in ("plex", "jellyfin"):
+            others.append(named(src.parent, how))
+            if libs.get("clean_movies"):
+                others.append(named(Path(libs["clean_movies"]).joinpath(*_movie_folders(src, libs)), how))
     others.append(src.with_name(src.stem + ".clean.mkv"))              # the name before 1.6.0
     seen, out = set(), []
     for p in [first] + others:
@@ -1196,6 +1251,8 @@ def is_clean_copy(path, libraries=None):
         return True
     tag = re.compile(r"\{edition-[^}]*" + EDITION.lower() + r"[^}]*\}")
     if any(tag.search(part.lower()) for part in path.parts):
+        return True
+    if EDITION in editions.tags(path.name):          # named for Jellyfin: "<name> - ProfMute"
         return True
     return inside(path, libs.get("clean_movies")) or inside(path, libs.get("clean_tv"))
 
@@ -2180,7 +2237,8 @@ def main():
     ap.add_argument("--out", help="where to write the ProfMute Edition (default: \"<name> {edition-ProfMute}.mkv\", so Plex "
                                      "lists it as an edition of its own, in the movie editions library set in the window, "
                                      "else next to the movie; an episode: \"<show> {edition-ProfMute}\\Season N\\<name>.mkv\" "
-                                     "in the TV editions library, else next to the show's folder)")
+                                     "in the TV editions library, else next to the show's folder. With Jellyfin chosen in "
+                                     "the window: \"<name> - ProfMute.mkv\", a version of the movie or episode)")
     ap.add_argument("--out-srt", help="where to write the clean subtitles (default: <edition name>.en.srt next to it)")
     ap.add_argument("--log-dir", help='folder for the log (default: a "log" folder next to this program)')
     ap.add_argument("--pad-before", type=float, default=PAD_BEFORE, help="seconds muted before each word")
@@ -2443,7 +2501,7 @@ def main():
         out_srt.write_text(srt_text, encoding="utf-8")
         print("Clean subtitles:", out_srt)
     if not a.sound_only:          # the sound alone is FamilyCut's work file, not a copy for Plex
-        tell_plex(out)
+        tell_server(out)
     finish_analysis(a, src, settings, out, fresh)
 
 
