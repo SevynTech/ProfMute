@@ -1,6 +1,6 @@
 """logins - the settings files, with the logins in them encrypted. The same file is in FamilyCut, ProfMute and SubSync.
 
-The Plex token and the ntfy login are never written to disk as they are: Windows encrypts them (its Data Protection
+The Plex token, the Jellyfin API key and the ntfy login are never written to disk as they are: Windows encrypts them (its Data Protection
 API, the same one browsers use for saved passwords) for this Windows account on this PC. The three programs run as the
 same user, so each can still use what was typed into another; a copy of the file is of no use on another PC or in
 another account. Nothing else in the settings is secret, so the rest stays readable.
@@ -19,7 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FILES = ("familycut_settings.json", "profmute_gui.json", "subsync_settings.json")
 # (a topic counts as a password on a public ntfy server: whoever knows it can read the messages)
-SECRET = {"plex": ("token",), "ntfy": ("topic", "user", "password")}
+SECRET = {"plex": ("token",), "jellyfin": ("key",), "ntfy": ("topic", "user", "password")}
 MARK = "dpapi:"                                  # an encrypted value starts with this
 
 

@@ -20,6 +20,7 @@ except ImportError:  # not on Windows: no sounds
 import logins  # the settings file, its logins encrypted (the same in all three programs)
 import profmute  # for its defaults and file lookups; the work itself runs in a separate process
 import plexscan  # the Plex server: asked to scan each new ProfMute Edition's folder
+import jellyfin  # the Jellyfin server: told about each new ProfMute Edition (shared with FamilyCut)
 import editions  # both programs' editions (shared with FamilyCut)
 import fitscreen as fs  # windows that fit the screen at any Windows scaling (shared with FamilyCut and SubSync)
 import libraryview  # the list of movies and shows (shared with FamilyCut)
@@ -69,18 +70,20 @@ UNRESOLVED_TIP = ("An unresolved word is one the subtitles have but Whisper neve
                   "On: ProfMute plays a sound and shows you each one. You can play the line, then mute the whole "
                   "line, mute only its best guess at the spot, or leave it. With several movies, this pauses the run.\n"
                   "Off: nothing is muted. The lines are listed in the log under UNRESOLVED for you to check by ear.")
-OWN_FOLDER_TIP = ("On: the ProfMute Editions keep the folders they were in, below the Plex library or the folder you "
+OWN_FOLDER_TIP = ("On: the ProfMute Editions keep the folders they were in, below the library or the folder you "
                   "added, so a library stays a library:\n\n"
                   "     TV\\Show\\Season 1\\Show S01E01.mkv\n"
                   "     -> Output folder\\Show {edition-ProfMute}\\Season 1\\Show S01E01.mkv\n\n"
-                  "(A show's folder carries the edition tag: Plex keeps editions per show, not per episode.)\n"
+                  "(A show's folder carries the edition tag: Plex keeps editions per show, not per episode. With "
+                  "Jellyfin chosen in Libraries..., the show's folder keeps its name and the episode is named "
+                  "\"Show S01E01 - ProfMute.mkv\".)\n"
                   "A movie with no folder of its own (added with Add files, or lying loose in the added folder) "
                   "gets one named after it:\n\n"
                   "     Output folder\\Iron Man\\Iron Man {edition-ProfMute}.mkv\n\n"
                   "The clean subtitles go next to each ProfMute Edition.\n"
                   "Off: every ProfMute Edition goes straight into the output folder.\n\n"
                   "Only used with an output folder. Without one, ProfMute Editions go to your editions libraries "
-                  "(Plex libraries...).")
+                  "(Libraries...).")
 LOG_BESIDE_TIP = ("The log lists every spot that was muted, with its time, plus the conflicts and unresolved words.\n\n"
                   "On: each movie's log is saved in the same folder as its ProfMute Edition.\n"
                   "Off: all logs go into the Log folder below, which starts as a \"log\" folder next to ProfMute.")
@@ -91,14 +94,14 @@ SHOW_ONLY = {                   # the "Show" box: which movies the list shows, b
     "Has a FamilyCut Edition": lambda v: v.get("ed_other") not in ("", "...", None),
 }
 TIPS = {
-    "list": "Your Plex movies and TV shows (Settings... > Plex libraries...), and anything added with Add files... "
+    "list": "Your movies and TV shows (Settings... > Libraries...), and anything added with Add files... "
             "or Add folder.... Pick the movies to clean (Ctrl or Shift for several, Ctrl+A for all); a show, a "
             "season or a folder counts as everything in it.\n\n"
             "\"Status\" shows how each movie's run went, \"Subtitles\" which subtitles it will use, and the last two "
             "columns the day its ProfMute Edition and its FamilyCut Edition were made.\n\n"
             "Added files and folders stay at the top of the list; select one and press Delete to take it off "
             "(nothing is deleted from your disk).",
-    "settings": "The word list, the models and how words are muted, the Plex libraries, where the ProfMute Editions "
+    "settings": "The word list, the models and how words are muted, the libraries, where the ProfMute Editions "
                 "and logs go, and dark mode.",
     "set_subtitle": "Choose a subtitle file by hand for the picked movies.\n\n"
                     "Subtitles double-check what Whisper hears, and the clean subtitle file is made from them. Use an "
@@ -107,7 +110,7 @@ TIPS = {
     "clear_subtitle": "Forget the subtitle file chosen by hand: ProfMute uses a .srt next to the movie with the same "
                       "name, or else the English subtitles inside the movie file.",
     "batch_out": "Where the ProfMute Editions are saved. Leave empty to send each one to your movie or TV editions "
-                 "library (Plex libraries...), or, without those, next to its own movie.",
+                 "library (Libraries...), or, without those, next to its own movie.",
     "log_dir": "The folder for logs when they are not put next to the ProfMute Editions (untick the box above).\n\n"
                "Starts as a \"log\" folder next to ProfMute.",
     "words": "The list of words and phrases to mute. It is a plain text file you can change.\n\n"
@@ -128,7 +131,8 @@ TIPS = {
                  "word; lower it if the start of the next word gets cut off.",
     "start": "Make a ProfMute Edition of every picked movie, one after another: ProfMute listens to each, checks what "
              "it hears against the subtitles, and writes the movie with the words on your list muted, as \"<movie> "
-             "{edition-ProfMute}.mkv\", so Plex lists it as an edition of the movie with its own watch progress. The "
+             "{edition-ProfMute}.mkv\", so Plex lists it as an edition of the movie with its own watch progress (for "
+             "Jellyfin, chosen in Libraries...: \"<movie> - ProfMute.mkv\", a version of the movie). The "
              "original is only read, never changed.\n\nWhile a run is going, this button "
              "reads Add to this run: pick more movies and press it, and they join the run.",
     "queue": "Every movie in this run and how far it is. Movies added with Add to this run show up here too.",
@@ -182,7 +186,8 @@ TIPS = {
               "The movies and their ProfMute Editions are not touched, and Review... still shows the choices in an "
               "edition, but Change and write again needs what it heard.",
     "dark": "Switch the windows between dark and light colours.",
-    "libraries": "Where your Plex movies and TV shows are, and where their editions should go. Once set, the list "
+    "libraries": "Your media server (Plex or Jellyfin: editions are named for it), where your movies and TV shows "
+                 "are, and where their editions should go. Once set, the list "
                  "shows your libraries, and every ProfMute Edition goes to the right editions library by itself: a "
                  "movie into its own folder there, an episode into its show's folder and season folder. FamilyCut "
                  "uses the same libraries. Remembered when ProfMute is closed.",
@@ -267,46 +272,74 @@ def save_settings(**changes):
         pass  # not being able to remember a choice is no reason to complain
 
 
-def plex_rows(box, row, plex, product):
-    """The Plex server rows of a settings window (grid rows row .. row+5, 3 columns): address, token (hidden unless
-    "Show"), and a Test button. -> (address var, token var, status var). The same in FamilyCut's Settings."""
-    ttk.Label(box, text="Plex server (optional)", style="Big.TLabel").grid(row=row, column=0, columnspan=3,
-                                                                           sticky="w", pady=(18, 4))
-    ttk.Label(box, wraplength=640, justify="left", text=(
-        f"Plex often does not notice new files on a network drive by itself. Give {product} your Plex server's address "
-        f"and token, and after each new edition it asks Plex to scan just that edition's folder, so it shows up within "
-        f"seconds. Only your own server is contacted.")).grid(row=row + 1, column=0, columnspan=3, sticky="w")
-    url, token, status = tk.StringVar(value=plex.get("url", "")), tk.StringVar(value=plex.get("token", "")), tk.StringVar()
+def server_rows(box, row, server, saved, product):
+    """The media server rows of a settings window (grid rows row .. row+5, 3 columns): address, token or API key
+    (hidden unless "Show"), and a Test button, for the server chosen in `server` ("plex" / "jellyfin"); each keeps its
+    own while the other is shown. saved: {"plex": {"url", "token"}, "jellyfin": {"url", "key"}}. The same in
+    FamilyCut's Settings. -> a function giving what to save, {"plex": {...}, "jellyfin": {...}} ({} for one left
+    empty); it raises PlexError / JellyfinError / ValueError for what cannot be saved."""
+    secret = {"plex": "token", "jellyfin": "key"}
+    values = {k: (tk.StringVar(value=saved[k].get("url", "")), tk.StringVar(value=saved[k].get(secret[k], "")))
+              for k in secret}
+    head, about, secret_name, help_text, status = (tk.StringVar() for _ in range(5))
+    ttk.Label(box, textvariable=head, style="Big.TLabel").grid(row=row, column=0, columnspan=3, sticky="w",
+                                                               pady=(18, 4))
+    ttk.Label(box, wraplength=640, justify="left", textvariable=about).grid(row=row + 1, column=0, columnspan=3,
+                                                                          sticky="w")
     ttk.Label(box, text="Address").grid(row=row + 2, column=0, sticky="w", pady=(8, 4))
-    ttk.Entry(box, textvariable=url, width=60).grid(row=row + 2, column=1, sticky="ew", padx=8, pady=(8, 4))
-    ttk.Label(box, text="Token").grid(row=row + 3, column=0, sticky="w", pady=4)
-    entry = ttk.Entry(box, textvariable=token, width=60, show="•")
+    url_entry = ttk.Entry(box, width=60)
+    url_entry.grid(row=row + 2, column=1, sticky="ew", padx=8, pady=(8, 4))
+    ttk.Label(box, textvariable=secret_name).grid(row=row + 3, column=0, sticky="w", pady=4)
+    entry = ttk.Entry(box, width=60, show="•")
     entry.grid(row=row + 3, column=1, sticky="ew", padx=8)
     shown = tk.BooleanVar(value=False)
     ttk.Checkbutton(box, text="Show", variable=shown,
                     command=lambda: entry.configure(show="" if shown.get() else "•")).grid(row=row + 3, column=2,
                                                                                                sticky="w")
-    ttk.Label(box, style="Hint.TLabel", wraplength=560, justify="left", text=(
-        "The address is like 192.168.1.20; Plex's usual port, 32400, is added. If your server uses another port, add it "
-        "after a colon: 192.168.1.20:32401. " + plexscan.TOKEN_HELP)).grid(
+    ttk.Label(box, style="Hint.TLabel", wraplength=560, justify="left", textvariable=help_text).grid(
         row=row + 4, column=1, columnspan=2, sticky="w", padx=8, pady=(4, 0))
 
+    def show(*_):
+        kind = server.get()
+        url_entry.configure(textvariable=values[kind][0])
+        entry.configure(textvariable=values[kind][1])
+        name = "Jellyfin" if kind == "jellyfin" else "Plex"
+        head.set(f"{name} server (optional)")
+        secret_name.set("API key" if kind == "jellyfin" else "Token")
+        about.set(
+            f"{name} often does not notice new files on a network drive by itself. Give {product} your {name} server's "
+            "address and " + ("API key, and after each new edition it tells Jellyfin about the new file"
+                              if kind == "jellyfin" else
+                              "token, and after each new edition it asks Plex to scan just that edition's folder")
+            + ", so it shows up within seconds. Only your own server is contacted.")
+        help_text.set(
+            "The address is like 192.168.1.20; Jellyfin's usual port, 8096, is added. If your server uses another "
+            "port, add it after a colon: 192.168.1.20:8920. " + jellyfin.KEY_HELP.format(product=product)
+            if kind == "jellyfin" else
+            "The address is like 192.168.1.20; Plex's usual port, 32400, is added. If your server uses another port, "
+            "add it after a colon: 192.168.1.20:32401. " + plexscan.TOKEN_HELP)
+        status.set("")
+    show()
+    server.trace_add("write", show)
+
     def test():
+        kind = server.get()
+        module = jellyfin if kind == "jellyfin" else plexscan
         try:
-            address, key = plexscan.server_url(url.get()), token.get().strip()
-        except plexscan.PlexError as e:
+            address, key = module.server_url(values[kind][0].get()), values[kind][1].get().strip()
+        except (plexscan.PlexError, jellyfin.JellyfinError) as e:
             return status.set(str(e))
         if not address or not key:
-            return status.set("Fill in both the address and the token first.")
-        status.set("Asking Plex...")
+            return status.set(f"Fill in both the address and the {secret_name.get().lower()} first.")
+        status.set(f"Asking {'Jellyfin' if kind == 'jellyfin' else 'Plex'}...")
         button.state(["disabled"])
         answer = []
 
         def work():
             try:
-                name, titles = plexscan.check(address, key, product)
+                name, titles = module.check(address, key, product)
                 answer.append(f"Connected to \"{name}\". Its libraries: " + (", ".join(titles) or "none") + ".")
-            except plexscan.PlexError as e:
+            except (plexscan.PlexError, jellyfin.JellyfinError) as e:
                 answer.append(str(e))
         threading.Thread(target=work, daemon=True).start()
 
@@ -323,7 +356,17 @@ def plex_rows(box, row, plex, product):
     button.grid(row=row + 5, column=0, sticky="w", pady=(8, 0))
     ttk.Label(box, textvariable=status, wraplength=560, justify="left").grid(row=row + 5, column=1, columnspan=2,
                                                                             sticky="w", padx=8, pady=(8, 0))
-    return url, token, status
+
+    def logins_now():
+        out = {}
+        for kind, module in (("plex", plexscan), ("jellyfin", jellyfin)):
+            url, key = module.server_url(values[kind][0].get()), values[kind][1].get().strip()
+            if bool(url) != bool(key):
+                raise ValueError(f"For the {'Jellyfin' if kind == 'jellyfin' else 'Plex'} server, fill in both the "
+                                 f"address and the {'API key' if kind == 'jellyfin' else 'token'}, or leave both empty.")
+            out[kind] = {"url": url, secret[kind]: key} if url else {}
+        return out
+    return logins_now
 
 
 def saved_dark():
@@ -1132,7 +1175,7 @@ class ChoicesReview:
         hear.pack(side="left")
         if not self.edition:
             hear.state(["disabled"])
-        Tooltip(hear, f"A few seconds around the picked spot, from the {name}: what you will hear in Plex.")
+        Tooltip(hear, f"A few seconds around the picked spot, from the {name}: what you will hear in the edition.")
         orig = ttk.Button(acts, text="Hear the original", command=lambda: self.hear(self.movie))
         orig.pack(side="left", padx=6)
         Tooltip(orig, "The same moment from your movie, as it was.")
@@ -1262,7 +1305,7 @@ class App(ttk.Frame):
         self.model_rows = []
 
         settings = load_settings()
-        self.libraries = profmute.load_libraries()        # the Plex libraries: where ProfMute Editions go by default
+        self.libraries = profmute.load_libraries()        # the libraries: where ProfMute Editions go by default
         subs = settings.get("subtitles")
         self.subs = dict(subs) if isinstance(subs, dict) else {}   # normcase(movie) -> subtitle file chosen by hand
         for path, default in ((WORDS, profmute.DEFAULT_WORDS), (MODELS, profmute.DEFAULT_MODELS),
@@ -1552,13 +1595,13 @@ class App(ttk.Frame):
                     continue                  # (not in self.inputs: those are turned back on after a run)
             self.inputs.append(box)
 
-        # --- where files go: the Plex libraries, an output folder instead, the logs, and the look
+        # --- where files go: the libraries, an output folder instead, the logs, and the look
         files.columnconfigure(1, weight=1)
         ttk.Label(files, wraplength=620, justify="left", text=(
-            "Each ProfMute Edition goes to your editions library for movies or TV shows (Plex libraries...), or next "
+            "Each ProfMute Edition goes to your editions library for movies or TV shows (Libraries...), or next "
             "to its movie when those are not set. Choose an output folder to put them somewhere else instead.")).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
-        self.libraries_btn = ttk.Button(files, text="Plex libraries...", command=self.edit_libraries)
+        self.libraries_btn = ttk.Button(files, text="Libraries...", command=self.edit_libraries)
         self.libraries_btn.grid(row=1, column=0, sticky="w", pady=(0, 10))
         Tooltip(self.libraries_btn, TIPS["libraries"])
         self.inputs.append(self.libraries_btn)
@@ -1820,7 +1863,7 @@ class App(ttk.Frame):
 
     def root_of(self, item):
         """The folder a picked row's folder layout counts from (for "Keep the folder layout"): the added folder it
-        is in, or its Plex library, or none (a file added by itself)."""
+        is in, or its library, or none (a file added by itself)."""
         while self.tree.parent(item):
             item = self.tree.parent(item)
         row = self.view.rows.get(item, {})
@@ -2198,7 +2241,7 @@ class App(ttk.Frame):
         for w in self.log_widgets:
             w.configure(state="disabled" if self.log_beside.get() or self.proc else "normal")
 
-    # ------------------------------------------------------------ the divider and the Plex libraries
+    # ------------------------------------------------------------ the divider and the libraries
 
     def keep_divider(self, _event=None):
         """The divider can be dragged, but not so high that the list disappears, nor so low that no messages show."""
@@ -2208,10 +2251,11 @@ class App(ttk.Frame):
             self.split.sashpos(0, want)
 
     def edit_libraries(self):
-        """The Plex libraries window: the four folders, saved in the settings (profmute.load_libraries reads them)."""
+        """The Libraries window: the media server (Plex or Jellyfin: how editions are named, and the server told about
+        them) and the four folders, saved in the settings (profmute.load_libraries and media_server read them)."""
         parent = self.settings_win if self.settings_win.state() != "withdrawn" else self.root
         win = tk.Toplevel(parent)
-        win.title("ProfMute - Plex libraries")
+        win.title("ProfMute - Libraries")
         win.transient(parent)
         win.resizable(True, False)
         if self.dark.get():
@@ -2219,19 +2263,41 @@ class App(ttk.Frame):
         box = ttk.Frame(win, padding=18)
         box.pack(fill="both", expand=True)
         box.columnconfigure(1, weight=1)
-        ttk.Label(box, wraplength=640, justify="left", text=(
-            "Tell ProfMute where your Plex libraries are: the list shows them, and every ProfMute Edition goes to the "
-            "right editions library by itself, unless you choose an output folder (FamilyCut Editions go there "
-            "too).\n\n"
-            "A movie goes into its own folder in the movie editions library, as \"Movie (Year) {edition-ProfMute}.mkv\". "
-            "An episode goes into its show's folder and season folder in the TV editions library, as "
-            "\"Show {edition-ProfMute}\\Season 1\\<episode>.mkv\".\n\n"
-            "Anything in the TV library counts as an episode and anything in the movie library as a movie; a file from "
-            "anywhere else is an episode when its name has an episode number (S01E02 or 1x02).")).grid(
-            row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
+        server = tk.StringVar(value=profmute.media_server())
+        ttk.Label(box, text="Media server", style="Big.TLabel").grid(row=0, column=0, columnspan=3, sticky="w",
+                                                                    pady=(0, 4))
+        choice = ttk.Frame(box)
+        choice.grid(row=1, column=0, columnspan=3, sticky="w")
+        ttk.Radiobutton(choice, variable=server, value="plex", text="Plex").pack(side="left")
+        ttk.Radiobutton(choice, variable=server, value="jellyfin", text="Jellyfin (new, not tested yet)").pack(
+            side="left", padx=(18, 0))
+        ttk.Label(box, style="Hint.TLabel", wraplength=640, justify="left", text=(
+            "Each server lists a clean copy best when it is named its own way, so ProfMute and FamilyCut name their "
+            "editions for the one chosen here. Editions already made keep their names, and both programs still find "
+            "them.")).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        naming = tk.StringVar()
+
+        def show_naming(*_):
+            naming.set(
+                "Tell ProfMute where your libraries are: the list shows them, and every ProfMute Edition goes to the "
+                "right editions library by itself, unless you choose an output folder (FamilyCut Editions go there "
+                "too).\n\n" + (
+                    "A movie goes into its own folder in the movie editions library, as \"Movie (Year) - ProfMute.mkv\", "
+                    "which Jellyfin lists as a version of the movie. An episode goes into the same show and season "
+                    "folders in the TV editions library, as \"<episode> - ProfMute.mkv\"; without a TV editions "
+                    "library, next to the episode.\n\n" if server.get() == "jellyfin" else
+                    "A movie goes into its own folder in the movie editions library, as \"Movie (Year) "
+                    "{edition-ProfMute}.mkv\". An episode goes into its show's folder and season folder in the TV "
+                    "editions library, as \"Show {edition-ProfMute}\\Season 1\\<episode>.mkv\".\n\n") +
+                "Anything in the TV library counts as an episode and anything in the movie library as a movie; a file "
+                "from anywhere else is an episode when its name has an episode number (S01E02 or 1x02).")
+        show_naming()
+        server.trace_add("write", show_naming)
+        ttk.Label(box, wraplength=640, justify="left", textvariable=naming).grid(
+            row=3, column=0, columnspan=3, sticky="w", pady=(16, 12))
         rows = (("movies", "Movies"), ("clean_movies", "Movie editions"), ("tv", "TV shows"), ("clean_tv", "TV editions"))
         vars_ = {}
-        for r, (key, label) in enumerate(rows, 1):
+        for r, (key, label) in enumerate(rows, 4):
             var = vars_[key] = tk.StringVar(value=self.libraries.get(key, ""))
             ttk.Label(box, text=label).grid(row=r, column=0, sticky="w", pady=4)
             ttk.Entry(box, textvariable=var, width=60).grid(row=r, column=1, sticky="ew", padx=8)
@@ -2243,18 +2309,16 @@ class App(ttk.Frame):
                     var.set(os.path.normpath(p))
             ttk.Button(box, text="Browse...", command=browse).grid(row=r, column=2, sticky="ew")
         ttk.Label(box, style="Hint.TLabel", text="Leave an editions library empty and those editions go next to "
-                                                 "their originals.").grid(row=5, column=1, columnspan=2,
+                                                 "their originals.").grid(row=8, column=1, columnspan=2,
                                                                                      sticky="w", padx=8, pady=(4, 0))
-        plex_url, plex_token, plex_status = plex_rows(box, 6, profmute.load_plex(), "ProfMute")
+        logins_of = server_rows(box, 9, server, {"plex": profmute.load_plex(), "jellyfin": profmute.load_jellyfin()},
+                                "ProfMute")
 
         def save():
             try:
-                url, token = plexscan.server_url(plex_url.get()), plex_token.get().strip()
-            except plexscan.PlexError as e:
+                servers = logins_of()
+            except (plexscan.PlexError, jellyfin.JellyfinError, ValueError) as e:
                 return messagebox.showerror("ProfMute", str(e), parent=win)
-            if bool(url) != bool(token):
-                return messagebox.showerror("ProfMute", "For the Plex server, fill in both the address and the "
-                                            "token, or leave both empty.", parent=win)
             libs = {k: os.path.normpath(self.path(v)) for k, v in vars_.items() if self.path(v)}
             missing = [label for key, label in rows if key in libs and not os.path.isdir(libs[key])]
             if missing and not messagebox.askyesno("ProfMute", "These folders were not found: " + ", ".join(missing)
@@ -2265,13 +2329,13 @@ class App(ttk.Frame):
                         a in libs and b in libs and profmute.inside(libs[a], libs[b]):
                     return messagebox.showerror("ProfMute", "An editions library cannot be inside its original library "
                                                 "(or the other way round).", parent=win)
-            save_settings(libraries=libs, plex={"url": url, "token": token} if url else {})
+            save_settings(libraries=libs, media_server=server.get(), **servers)
             self.libraries = profmute.load_libraries()
             self.view.load()
             win.destroy()
 
         buttons = ttk.Frame(box)
-        buttons.grid(row=12, column=0, columnspan=3, sticky="e", pady=(16, 0))
+        buttons.grid(row=15, column=0, columnspan=3, sticky="e", pady=(16, 0))
         ttk.Button(buttons, text="Save", command=save).pack(side="left")
         ttk.Button(buttons, text="Cancel", command=win.destroy).pack(side="left", padx=(8, 0))
         fs.fit_dialog(win, over=parent)            # over the window it came from, on its screen
@@ -2429,7 +2493,7 @@ class App(ttk.Frame):
         shared += ["--conflicts", "ask" if self.batch_ask.get() else "auto"]
         jobs, skipped = [], 0
         for movie, srt, root in picked:
-            # the output folder if one is chosen, else the editions library (Plex libraries...), else beside the
+            # the output folder if one is chosen, else the editions library (Libraries...), else beside the
             # movie; the other places are where a ProfMute Edition made earlier may be (other settings, old names)
             out, *before = profmute.clean_names(movie, self.libraries, out_dir, own_folder, root)
             if not movie.is_file():

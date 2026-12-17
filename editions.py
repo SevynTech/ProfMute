@@ -1,20 +1,26 @@
 """editions - find a movie's or an episode's ProfMute Edition and FamilyCut Edition, so each program can show what the
 other one has made. The same file is in ProfMute and in FamilyCut: change both.
 
-Both programs name their editions the same way, as Plex editions:
+Both programs name their editions the same way, for the media server chosen in Settings. As Plex editions:
     Movies\\Iron Man (2008)\\Iron Man (2008).mkv
       ->  <movie editions library>\\Iron Man (2008)\\Iron Man (2008) {edition-ProfMute}.mkv
       ->  <movie editions library>\\Iron Man (2008)\\Iron Man (2008) {edition-FamilyCut}.mkv
     TV Shows\\1883\\Season 1\\1883 S01E01.mkv
       ->  <TV editions library>\\1883 {edition-ProfMute}\\Season 1\\1883 S01E01.mkv
-Without an editions library, the edition is next to the original (an episode: next to the show's folder). ProfMute
-wrote "<name>.clean.mkv" before 1.6.0; that counts as a ProfMute Edition too.
+Without an editions library, the edition is next to the original (an episode: next to the show's folder).
+Jellyfin has no {edition-...}: it lists the files in a movie's folder named "<the folder's name> - <label>" as
+versions of that movie, showing the label ("Iron Man (2008) - ProfMute.mkv" -> "ProfMute"), and an episode's versions
+the same way, next to it in its season folder:
+      ->  <movie editions library>\\Iron Man (2008)\\Iron Man (2008) - ProfMute.mkv
+      ->  <TV editions library>\\1883\\Season 1\\1883 S01E01 - ProfMute.mkv    (no TV editions library: next to it)
+Editions are found in either naming, so changing the media server loses none. ProfMute wrote "<name>.clean.mkv"
+before 1.6.0; that counts as a ProfMute Edition too.
 
-    finder = Finder(libraries)       # {"movies", "clean_movies", "tv", "clean_tv"}: the Plex library folders
+    finder = Finder(libraries)       # {"movies", "clean_movies", "tv", "clean_tv"}: the library folders
     finder.movie(folder)             # -> {"ProfMute": (path, mtime), "FamilyCut": (path, mtime)}, what exists
     finder.episode(video)            # the same for one episode file
 
-Only folder listings are used (no Plex server), and each folder is listed once.
+Only folder listings are used (no media server), and each folder is listed once.
 """
 import os
 import re
@@ -25,28 +31,68 @@ NAMES = ("ProfMute", "FamilyCut")
 VIDEO = (".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".ts", ".m2ts", ".webm")
 TAG = re.compile(r"\{edition-([^}]*)\}", re.IGNORECASE)
 OLD_PROFMUTE = re.compile(r"\.clean\.[a-z0-9]+$", re.IGNORECASE)      # ProfMute before 1.6.0
+LABEL = re.compile(r"^(?P<base>.*\S)\s+-\s+(?P<label>[^-]*?)\s*$")    # Jellyfin: "<name> - <label>"
+STYLES = ("plex", "jellyfin")                                         # how editions are named (the media server)
+
+
+def _stem(name):
+    """A file name without its extension when it is a video's; else as it is (a folder's name)."""
+    root, ext = os.path.splitext(name)
+    return root if ext.lower() in VIDEO else name
+
+
+def _ours(label):
+    """The editions named in a Jellyfin version label ("ProfMute", "FamilyCut", "ProfMute FamilyCut")."""
+    return {n for n in NAMES if re.search(rf"\b{n}\b", label, re.IGNORECASE)}
 
 
 def tags(name):
-    """The editions a file or folder name marks: {"ProfMute"}, {"FamilyCut"}, both ({edition-ProfMute FamilyCut}),
-    or none."""
+    """The editions a file or folder name marks: {"ProfMute"}, {"FamilyCut"}, both ({edition-ProfMute FamilyCut},
+    " - ProfMute FamilyCut"), or none."""
     out = set()
     m = TAG.search(name)
     if m:
         out.update(n for n in NAMES if n.lower() in m.group(1).lower())
+    m = LABEL.match(_stem(name))
+    if m:
+        out |= _ours(m.group("label"))
     if OLD_PROFMUTE.search(name):
         out.add("ProfMute")
     return out
 
 
-def with_edition(name, edition):
-    """name with an edition tag added (an edition it has already is kept: {edition-Extended ProfMute})."""
+def bare(name):
+    """A name without its edition marks: "Iron Man (2008) {edition-ProfMute}" and "Iron Man (2008) - ProfMute" ->
+    "Iron Man (2008)"."""
+    name = TAG.sub("", name).strip()
+    m = LABEL.match(name)
+    return m.group("base") if m and _ours(m.group("label")) else name
+
+
+def with_edition(name, edition, style="plex"):
+    """name with an edition mark added: Plex's tag ({edition-ProfMute}; one there already is kept: {edition-Extended
+    ProfMute}), or for Jellyfin a version label (" - ProfMute"; ours already there: " - ProfMute FamilyCut")."""
+    if style == "jellyfin":
+        return f"{bare(name)} - {' '.join(n for n in NAMES if n in tags(name) or n == edition)}"
     m = TAG.search(name)
     if m:
         if edition.lower() in m.group(1).lower():
             return name
         return f"{name[:m.start()]}{{edition-{m.group(1).strip()} {edition}}}{name[m.end():]}"
     return f"{name} {{edition-{edition}}}"
+
+
+def movie_stem(stem, folder, edition, style="plex"):
+    """The file name (no extension) of a movie's edition that goes in a folder named `folder`. Plex: the movie's own
+    name with the tag. Jellyfin: the folder's name with the label when it is the movie's own folder, as Jellyfin needs
+    for versions ("Logan (2017) Bluray-1080p" in "Logan (2017)" -> "Logan (2017) - ProfMute"), else the movie's name."""
+    if style != "jellyfin":
+        return with_edition(stem, edition)
+    have = " ".join(n for n in NAMES if n in tags(stem) or n == edition)    # made from one of ours: ProfMute FamilyCut
+    base = bare(stem)
+    if folder and _title(folder) and _title(base).startswith(_title(folder)):
+        base = folder
+    return f"{base} - {have}"
 
 
 def _title(name):
@@ -121,7 +167,7 @@ class Finder:
             if p.suffix.lower() not in VIDEO:
                 continue
             if stem is not None and not (name.lower().startswith(stem.lower()) and
-                                         name[len(stem):].lstrip().lower().startswith(("{edition", ".clean"))):
+                                         name[len(stem):].lstrip().lower().startswith(("{edition", ".clean", "-"))):
                 continue
             for e in tags(name):
                 if e not in found or t > found[e][1]:
@@ -160,7 +206,7 @@ class Finder:
                 for name, p, t in self.files(sub):
                     if p.suffix.lower() in VIDEO:
                         for e in tags(name):
-                            got = titles.setdefault(_title(TAG.sub("", p.stem)), {})
+                            got = titles.setdefault(_title(bare(p.stem)), {})
                             if e not in got or t > got[e][1]:
                                 got[e] = (p, t)
         with self.lock:
@@ -200,4 +246,6 @@ class Finder:
                     if p.suffix.lower() in VIDEO and p.stem.lower() == video.stem.lower() \
                             and (e not in found or t > found[e][1]):
                         found[e] = (p, t)
+        if clean:                               # named for Jellyfin: "<show>\\Season N\\<episode> - ProfMute.mkv"
+            self._pick(found, self.files(Path(clean).joinpath(show, *below)), stem=video.stem)
         return found
