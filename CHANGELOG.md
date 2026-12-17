@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet: Jellyfin
+## 2.0.2.1 - 2026-12-16 - Jellyfin test (pre-release, not tested on a Jellyfin server)
 
 - **Jellyfin (new, not tested yet).** Settings now has a choice of media server: Plex or Jellyfin. With Jellyfin,
   editions are named the way Jellyfin lists versions of a movie (`Iron Man (2008) - ProfMute.mkv`, and
