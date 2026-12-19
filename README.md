@@ -495,7 +495,7 @@ a word that came out yelled (with what was measured), anything that did not pass
 three tries, and swears too close to another muted word. The yell check is tuned on male voices;
 an excited line from a high voice (a woman or a child) may now and then be muted that way.
 
-The clean subtitles say the spoken word too ("Heck no."), wherever the subtitle line has that swear.
+The clean subtitles have the same words ("Heck no."), wherever the subtitle line has that swear.
 
 It needs an NVIDIA graphics card. The first time, it downloads about 14 GB of models (see
 [Models ProfMute uses](#models-profmute-uses)). It adds about 10 seconds for each sentence with a
@@ -524,7 +524,7 @@ choices after you have played the line: mute the whole line, mute only its best 
 (worked out from the words around it that Whisper did hear, and playable first), or **Only clean the
 subtitles**, which leaves the sound alone (good for a word you can hardly hear). Whichever you
 choose, and also when you are not asked, the word is taken out of the clean subtitles, so a swear
-nobody can really hear is not shown on screen either ("What the hell?" becomes "What the?").
+nobody can really hear is not shown on screen either ("What the hell?" becomes "What the heck?").
 
 **Second listens.** With "Confirm each word with a second listen" ticked, every word found is
 listened to again on its own. If the two listens disagree about where the word is, a third decides,
@@ -635,7 +635,7 @@ whole goes as a whole: with `dumbass` listed, "dumb-ass" is removed entirely fro
 Capital letters do not matter, and lines starting with `#` are notes. If a line cannot be
 understood, ProfMute says which line and does not start.
 
-`[replacements]` is only used with [Speaking a clean word](#speaking-a-clean-word). Each line is
+`[replacements]` is for the clean subtitles, and for [Speaking a clean word](#speaking-a-clean-word). Each line is
 `swear = clean word`, with `*` working as in `[words]`. A swear listed there always gets your word;
 every other swear gets the AI's choice. A clean word that is itself on the list is refused.
 
@@ -724,8 +724,13 @@ the `voice-models` folder the first time it is used. The first line of the file 
   output folder, gets `<episode>.clean.mkv`. ProfMute Editions made before 1.6.0 are named
   `<movie>.clean.mkv`; "Skip movies that already have a ProfMute Edition" knows every name and place.
   With [the FamilyCut check](#the-familycut-check) on, the tag is `{edition-FamilyCut}`.
-- `<edition name>.en.srt`: the subtitles with the words deleted (or, with **Speak a clean word**, the
-  spoken word in their place). The lines and their timing are the original file's (after SubSync, if
+- `<edition name>.en.srt`: the subtitles with a clean word in place of each swear, so the line still
+  makes sense ("Where the hell did it go?" -> "Where the heck did it go?"), also where the sound is only
+  muted. With **Speak a clean word** it is the word that is spoken. The word comes from your word list's
+  `[replacements]` if it has one, else Gemma chooses it from the line (only when Gemma is on your PC
+  already and there is an NVIDIA graphics card), else it is a plain word ("heck", "crap"). A word with
+  no plain clean word is deleted, and so are words and lines you muted yourself in the transcript; the
+  log lists the words under `SUBTITLES`. The lines and their timing are the original file's (after SubSync, if
   it put them in step), shifted only when the whole file runs early or late. Media players and Plex
   pick it up by its name. The movie's own English subtitle tracks (and tracks that say no language)
   are left out of the clean `.mkv`, as they would still show the words. Its forced English subtitles

@@ -151,7 +151,8 @@ bitc
 assh
 
 [replacements]
-# Only used with "Speak a clean word": your own choice of clean word, used instead of the AI's choice.
+# Your own choice of clean word, used instead of the AI's choice: in the clean subtitles, and with
+# "Speak a clean word" in the sound too.
 #   swear = clean word       (a * stands for "any letters", as above)
 # For example (remove the # to use a line):
 #   motherfucker* = son of a gun
@@ -482,15 +483,23 @@ def forced_tracks(src, streams):
     return tracks
 
 
-def forced_lines(cues):
-    """The lines of a forced subtitle track with a word on the list, for choosing clean words: nobody says them in
-    English, so they are written, not spoken, and a clean word keeps the line making sense ("Get the hell out" ->
-    "Get the heck out"). -> [(cue number, [hit number, ...], line with those swears in [brackets], [swear, ...])]
+def swear_lines(cues, changes=None):
+    """The subtitle lines with a word on the list, for choosing the clean word written in its place, which keeps the
+    line making sense ("Get the hell out" -> "Get the heck out"). changes: the transcript review's (picks_in_cues): a
+    word you kept needs none, and one in or right beside words you muted goes with them, so that a line muted whole
+    does not leave a lone "heck". -> [(cue number, [hit number, ...], line with those swears in [brackets], [swear, ...])]
     A cut-off word ("What the f...") is not given one: it is deleted, as in the subtitle file."""
     out = []
     for k, (_, _, text) in enumerate(cues):
         pieces, hits = cue_scan(text)
-        full = {i: (h, n) for h, (i, n, label) in enumerate(hits) if not label.endswith("...")}
+        keep, delete = (changes or {}).get(k, ((), ()))
+        toks, gone = [norm(TAGS.sub("", p))[1] for _, p in pieces], set()
+        for phrase in delete:
+            if not isinstance(phrase, tuple):
+                gone |= {j for i in range(len(toks) - len(phrase) + 1) if toks[i:i + len(phrase)] == list(phrase)
+                         for j in range(i - 1, i + len(phrase) + 1)}
+        full = {i: (h, n) for h, (i, n, label) in enumerate(hits) if not label.endswith("...") and h not in keep
+                and not gone & set(range(i, i + n))}
         if not full:
             continue
         words, numbers, swears, skip = [], [], [], set()
@@ -516,27 +525,36 @@ def forced_lines(cues):
     return out
 
 
-def forced_words(tracks, gemma):
-    """Clean words for the forced subtitles' swears: the word list's [replacements], then Gemma's (gemma: may it be
-    used; it needs the graphics card to itself), else a plain word ("hell" -> "heck").
-    -> ({stream index: {(cue number, hit number): clean word}}, lines for the log)"""
+def written_words(tracks, gemma, changes=None, chosen=None):
+    """Clean words for the swears in subtitles: those chosen already (the ones to be said in the sound), the word
+    list's [replacements], then Gemma's (gemma: may it be used; it needs the graphics card to itself), else a plain
+    word ("hell" -> "heck"), or none: that word is deleted.
+    tracks: {name: cues}, the forced tracks by their stream index and the clean subtitle file as "file", which the
+    transcript's changes (picks_in_cues) and chosen {(cue number, hit number): word} are about.
+    -> ({name: {(cue number, hit number): clean word}}, {name: lines for the log})"""
     import speak
-    todo = [(index, k, numbers, line, swears) for index, cues in tracks.items()
-            for k, numbers, line, swears in forced_lines(cues)]
+    swaps, log, todo = {}, {}, []
+    for index, cues in tracks.items():
+        for k, numbers, line, swears in swear_lines(cues, changes if index == "file" else None):
+            mine = [(chosen or {}).get((k, h)) if index == "file" else None for h in numbers]
+            if all(mine):
+                swaps.setdefault(index, {}).update({(k, h): w for h, w in zip(numbers, mine)})
+            else:
+                todo.append((index, k, numbers, line, swears, mine))
     if not todo:
-        return {}, []
-    chosen = speak.choose_for_lines([(line, swears) for *_, line, swears in todo], sys.modules[__name__], gemma)
-    swaps, log = {}, []
-    for (index, k, numbers, line, swears), (picks, by) in zip(todo, chosen):
-        for h, p in zip(numbers, picks):
-            swaps.setdefault(index, {})[(k, h)] = p
-        said = ", ".join(f"{sw} -> {p} ({b})" for sw, p, b in zip(swears, picks, by))
-        log.append(f"{stamp(tracks[index][k][0])}  {said}  |  {line}")
+        return swaps, log
+    found = speak.choose_for_lines([(line, swears) for *_, line, swears, _ in todo], sys.modules[__name__], gemma)
+    for (index, k, numbers, line, swears, mine), (picks, by) in zip(todo, found):
+        picks = [m or p for m, p in zip(mine, picks)]
+        swaps.setdefault(index, {}).update({(k, h): p for h, p in zip(numbers, picks) if p})
+        said = ", ".join(f"{sw} -> {p or 'deleted'} ({'as in the sound' if m else b})"
+                         for sw, p, b, m in zip(swears, picks, by, mine))
+        log.setdefault(index, []).append(f"{stamp(tracks[index][k][0])}  {said}  |  {line}")
     return swaps, log
 
 
 def forced_subtitles(tracks, swaps, streams, tmp):
-    """The forced English subtitle tracks cleaned: each swear swapped for its clean word (see forced_words), a
+    """The forced English subtitle tracks cleaned: each swear swapped for its clean word (see written_words), a
     cut-off one deleted. -> ({stream index: (cleaned .srt, words swapped, words deleted)}, the streams that stay:
     all but the English subtitle tracks, plus those cleaned ones). A track left with no lines goes too."""
     forced = {}
@@ -598,7 +616,7 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
                       sound_only=False, forced=None):
     """Write the ProfMute Edition: every stream of the movie copied as it is, except the cleaned audio track (and
     the movie's own English subtitle tracks, left out: the clean subtitles are a file next to the edition; a forced
-    one in text is kept, cleaned with clean words: forced = (forced_tracks(), forced_words()'s swaps), chosen before
+    one in text is kept, cleaned with clean words: forced = (forced_tracks(), written_words()'s swaps), chosen before
     the writing, or here with plain words when None).
     sound_only: only the cleaned track instead, lossless (FLAC), sample 0 = the track's first sample (--sound-only:
     FamilyCut cuts its scenes from it and encodes the sound once, itself).
@@ -692,11 +710,11 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
             return how
         # every stream of the movie in its own order, the cleaned track taken from the edited file instead. The
         # movie's own English subtitle tracks still show the words: a forced one in text (the lines for scenes in
-        # another language) is kept, each swear swapped for a clean word (chosen before, see forced_words); the others are left out (the clean
+        # another language) is kept, each swear swapped for a clean word (chosen before, see written_words); the others are left out (the clean
         # subtitles are written next to the edition instead; a picture track cannot be cleaned)
         tracks, swaps = forced if forced is not None else (forced_tracks(src, streams), None)
         if swaps is None:
-            swaps = forced_words(tracks, False)[0]
+            swaps = written_words(tracks, False)[0]
         forced, kept = forced_subtitles(tracks, swaps, streams, tmp)
         dropped = sum(1 for s in streams if english_subtitles(s)) - len(forced)
         if dropped:
@@ -704,7 +722,7 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
         if forced:
             swapped, deleted = sum(f[1] for f in forced.values()), sum(f[2] for f in forced.values())
             how += " Its forced English subtitles (the lines for scenes in another language) kept, cleaned: " + \
-                   (f"{swapped} word(s) replaced with clean ones" + (f", {deleted} cut-off word(s) deleted" if deleted else "")
+                   (f"{swapped} word(s) replaced with clean ones" + (f", {deleted} word(s) deleted" if deleted else "")
                     if swapped or deleted else "nothing to change") + "."
         streams = [s for s in streams if s in kept]
         position = next(i for i, s in enumerate(streams) if s is track)
@@ -1520,8 +1538,9 @@ def line_in_cues(cues, start, end, text, timed=True):
 
 
 def clean_srt(cues, spoken=None, picks=None, timed=True):
-    """-> (text of a subtitle file with the profanity deleted, words deleted, cues dropped as empty)
-    spoken = {(cue number, hit number): clean word} from spoken_in_cues(): those words are swapped in instead.
+    """-> (text of a subtitle file without the profanity, words deleted, cues dropped as empty)
+    spoken = {(cue number, hit number): clean word} from written_words() and spoken_in_cues(): written in its place;
+    a swear without one is deleted.
     picks = the transcript review's changes (see apply_picks): kept words stay, muted phrases and lines go
     too. timed: the cues' times fit the movie."""
     def t(x):
@@ -2592,14 +2611,35 @@ def main():
         if not state["dialogue"].get("subtitles"):
             notes.append(NO_SUBTITLES)
 
-    # subtitles with the same words deleted, written next to the ProfMute Edition once that exists
-    srt_text = None
-    # your words from the transcript go in the subtitles only where they were said (below); until then, deleted
-    said_only = lambda done: dict(picks, mute=[m[:3] + [m[3]] if len(m) > 3 and m[3] and any(h[0] < m[1] and m[0] < h[1] for h in done)
-                                               else m[:3] for m in picks.get("mute", [])])
-    if cues and merged and not a.dry:
-        srt_text, deleted, dropped = clean_srt(cues, picks=said_only([]), timed=state["usable"])
-        notes.append(f"Clean subtitles: {out_srt} ({deleted} word(s) deleted, {dropped} line(s) dropped as empty).")
+    # the subtitles with a clean word in place of each swear (forced ones too), written next to the edition once that
+    # exists. Chosen here: Gemma (when on this PC) has the graphics card between Whisper and the voice model
+    srt_text, written, written_log, forced = None, {}, {}, None
+    if merged and not a.dry:
+        tracks = {} if a.sound_only else forced_tracks(src, track_info(src, a.audio_index)[0])
+        every = dict(tracks, **({"file": cues} if cues else {}))
+        changes = picks_in_cues(cues, picks, state["usable"]) if cues and picks else {}
+        # words chosen for the sound: the subtitles say the same (yours first)
+        said = {(round(s, 2), round(e, 2)): (s, swear, word) for s, e, swear, word, _ in state.get("say", []) if word}
+        said.update({(round(s, 2), round(e, 2)): (s, swear, word) for s, e, swear, word in picks.get("say", []) if word})
+        chosen = spoken_in_cues(usable_cues, list(said.values())) if a.speak else {}
+        swears = [(sw, (k, h) in chosen and name == "file") for name, c in every.items()
+                  for k, numbers, _, sws in swear_lines(c, changes if name == "file" else None) for h, sw in zip(numbers, sws)]
+        gemma = False
+        if any(not (done or RULES.replacement(sw)) for sw, done in swears):
+            import speak, torch
+            gemma = torch.cuda.is_available() and speak.gemma_here()
+            if gemma:
+                model = None          # Whisper is done
+                gc.collect()
+                torch.cuda.empty_cache()
+        if swears:
+            print("    Choosing the clean words for the subtitles...")
+        written, written_log = written_words(every, gemma, changes, chosen)
+        forced = (tracks, written)
+        if cues:
+            srt_text, deleted, dropped = clean_srt(cues, written.get("file"), picks, state["usable"])
+            notes.append(f"Clean subtitles: {out_srt} ({len(written.get('file', {}))} word(s) replaced with clean ones, {deleted} "
+                         f"word(s) deleted, {dropped} line(s) dropped as empty).")
 
     with open(log, "w", encoding="utf-8") as f:
         for s, e, w, tag in merged:
@@ -2635,20 +2675,6 @@ def main():
     print("4/4 Writing the clean sound (lossless, for FamilyCut)..." if a.sound_only else
           f"4/4 Writing the {edition} Edition (video copied, only the audio is re-encoded)...")
     voice, trouble, speaking = None, None, None
-    forced, forced_log = None, []
-    if not a.sound_only:      # the forced subtitles' clean words: Gemma (when on this PC) has the graphics card here
-        tracks = forced_tracks(src, track_info(src, a.audio_index)[0])
-        if any(forced_lines(cues) for cues in tracks.values()):
-            import speak, torch
-            gemma = torch.cuda.is_available() and speak.gemma_here()
-            if gemma:
-                model = None          # Whisper is done
-                gc.collect()
-                torch.cuda.empty_cache()
-            swaps, forced_log = forced_words(tracks, gemma)
-            forced = (tracks, swaps)
-        else:
-            forced = (tracks, {})
     if a.speak:
         import torch
         if a.no_separate:
@@ -2698,19 +2724,22 @@ def main():
             spoken_lines.append(f"{stamp(s['hit'][0][0])}  {result}{yours}  |  {line}")
         how += f" Spoken clean words: {said} of {len(speaking['sentences'])} sentence(s); the rest stay muted."
         print(f"    Spoke the clean word(s) in {said} of {len(speaking['sentences'])} sentence(s).")
-        if srt_text is not None and usable_cues:     # the subtitles say the clean word too, where it was spoken
+        if srt_text is not None and usable_cues:     # the subtitles have the very word that was spoken
             done = [(s["hit"][j], " ".join(w[2] for w in s["words"][f:l + 1]), s["picks"][j]) for s in speaking["sentences"]
                     if (s.get("result") or "").startswith("spoken") for j, (f, l) in enumerate(s["swears"])]
             yours = [m for m in picks.get("mute", []) if len(m) > 3 and m[3]]
             swapped = spoken_in_cues(usable_cues, [(h[0], swear, clean) for h, swear, clean in done      # swears; your
                                                    if not any(h[0] < m[1] and m[0] < h[1] for m in yours)])  # words: below
-            srt_text = clean_srt(usable_cues, swapped, said_only([h for h, _, _ in done]))[0]
-            how += f" Clean subtitles: {len(swapped)} spoken word(s) written in place of the swear."
+            srt_text = clean_srt(usable_cues, {**written.get("file", {}), **swapped}, picks)[0]
+            how += f" Clean subtitles: {len(swapped)} of the clean words are the ones spoken."
     with open(log, "a", encoding="utf-8") as f:
         f.write((trouble + "\n" if trouble else "") + how + "\n")
         if spoken_lines:
             f.write("\nSPOKEN - the clean word said in the actor's voice, or why the word stayed muted:\n"
                     + "\n".join(spoken_lines) + "\n")
+        if written_log.get("file"):
+            f.write("\nSUBTITLES - the clean words written in the clean subtitles:\n" + "\n".join(written_log["file"]) + "\n")
+        forced_log = [line for name, part in written_log.items() if name != "file" for line in part]
         if forced_log:
             f.write("\nFORCED SUBTITLES - the clean words written in the movie's forced English subtitles (the lines "
                     "for scenes in another language):\n" + "\n".join(forced_log) + "\n")

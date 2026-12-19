@@ -78,7 +78,7 @@ OWN_FOLDER_TIP = ("On: the ProfMute Editions keep the folders they were in, belo
                   "A movie with no folder of its own (added with Add files, or lying loose in the added folder) "
                   "gets one named after it:\n\n"
                   "     Output folder\\Iron Man\\Iron Man {edition-ProfMute}.mkv\n\n"
-                  "The clean subtitles go next to each ProfMute Edition.\n"
+                  "The clean subtitles go next to each ProfMute Edition, with a clean word in place of each swear.\n"
                   "Off: every ProfMute Edition goes straight into the output folder.\n\n"
                   "Only used with an output folder. Without one, ProfMute Editions go to your editions libraries "
                   "(Plex libraries...).")
@@ -260,10 +260,10 @@ BUTTON_TIPS = {
             "but the other words of the line go silent too.",
     "spot": "Silence only ProfMute's best guess at where the word is, worked out from the words around it "
             "that Whisper did hear. Cuts much less, but can miss the word. Use 'Play the spot' first.",
-    "leave_unresolved": "The sound stays as it is, and the word is taken out of the clean subtitles. Good for a word "
+    "leave_unresolved": "The sound stays as it is, and the clean subtitles get a clean word in its place. Good for a word "
                         "you can hardly hear. Nothing is muted, and the line stays listed under UNRESOLVED in the log.",
     "leave_rest": "Stop asking for this movie. The sound of this line and of the remaining unresolved ones stays as it "
-                  "is; the words are still taken out of the clean subtitles.",
+                  "is; the clean subtitles still get clean words in their place.",
     "back": "Go back to the question before and answer it again. Nothing is decided until the last question is "
             "answered, so any answer can still be changed.",
 }
@@ -484,7 +484,7 @@ def read_log(path):
                 section = None
             continue
         head = line.split(" - ")[0]
-        if head in ("CONFLICTS", "UNRESOLVED", "TRANSCRIPT", "SPOKEN", "FLAGGED"):
+        if head in ("CONFLICTS", "UNRESOLVED", "TRANSCRIPT", "SPOKEN", "FLAGGED", "SUBTITLES", "FORCED SUBTITLES"):
             section = head
             continue
         m = STAMP.match(line)
@@ -2994,7 +2994,7 @@ class App(ttk.Frame):
         if unresolved:
             headline = f"“{info['word']}” somewhere near {info['time'][:8]}"
             explanation = ("The subtitles have this word, but Whisper did not hear it, so nothing is muted yet. "
-                           "It is taken out of the clean subtitles in any case: choose what to do with the sound.")
+                           "The clean subtitles get a clean word in its place in any case: choose what to do with the sound.")
             facts = [("Movie", movie),
                      ("Subtitle line", f"{info['line']}   ({info['line_seconds']:.1f} seconds)"),
                      ("Whisper heard", info["heard"] or "(nothing there)"),

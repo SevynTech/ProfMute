@@ -14,6 +14,10 @@
 - **An accurate subtitle file matters a lot for this check.** By hearing alone it misses far more (in one test movie 24
   of 63 lines, against 4 with the subtitles). Before it starts, ProfMute tells you which movies have no English
   subtitles, and you can add them, leave those movies out, or check them anyway.
+- **The clean subtitles still make sense.** Each swear is replaced by a clean word instead of only being deleted ("Where
+  the hell did it go?" -> "Where the heck did it go?", where it was "Where the did it go?"), as the forced subtitles
+  already were. Only the subtitles change: in the sound the word is muted as before. The word comes from your word list's
+  `[replacements]`, else Gemma's choice when it is on your PC, else a plain word; the log lists them.
 - **Only clean the subtitles**: the new name of "Leave it" in the question about a word the subtitles have but ProfMute
   did not hear. It does what it always did: the sound stays as it is, and the word is taken out of the clean subtitles.
 - A movie ProfMute has listened to before is checked without listening to it again.

@@ -107,7 +107,9 @@ EXAMPLES = [
     ("Make those TVA [fuckers] fix my [shit].", ["jerks", "stuff"]),
 ]
 # when the model's answer cannot be used twice over: a plain word by the swear's stem
-DEFAULTS = [("motherfuck", "jerk"), ("fucking", "freaking"), ("fucked", "messed"), ("fucker", "jerk"), ("fuck", "heck"),
+DEFAULTS = [("sonofabitch", "son of a gun"), ("sonsofbitch", "jerks"), ("jesuschrist", "jeez"), ("jackass", "jerk"),
+            ("dumbass", "idiot"), ("badass", "tough"), ("pussy", "wimp"), ("pussies", "wimp"), ("cunt", "jerk"), ("hell", "heck"),
+            ("motherfuck", "jerk"), ("fucking", "freaking"), ("fucked", "messed"), ("fucker", "jerk"), ("fuck", "heck"),
             ("shitting", "messing"), ("shithole", "dump"), ("shit", "crap"), ("asshole", "jerk"), ("ass", "butt"),
             ("bitch", "jerk"), ("goddam", "darn"), ("damn", "darn"), ("dick", "jerk"), ("piss", "pee"), ("cock", "jerk"),
             ("douche", "jerk"), ("bastard", "jerk")]
@@ -450,10 +452,12 @@ def choose_words(sentences, pm, fixed=()):
         print()
 
 
-def default_word(swear):
-    """A plain clean word by the swear's stem, for when the model's answer cannot be used."""
+def default_word(swear, unknown="heck"):
+    """A plain clean word by the swear's stem, for when the model's answer cannot be used (unknown: for a word with
+    none of its own). Several of them stay several: "assholes" -> "jerks"."""
     tok = letters(swear).replace("'", "")
-    return next((rep for stem, rep in DEFAULTS if stem in tok), "heck")
+    word = next((rep for stem, rep in DEFAULTS if stem in tok), unknown)
+    return word + "s" if word in ("jerk", "idiot", "butt", "dump", "wimp") and re.search(r"[^s]s$", tok) else word
 
 
 def usable(picks, swears, pm):
@@ -489,10 +493,11 @@ def gemma_here():
 
 
 def choose_for_lines(lines, pm, gemma=True):
-    """Clean words for lines that are only read, not heard (a movie's forced subtitles: the lines for scenes in
+    """Clean words for lines that are read (the clean subtitles, and a movie's forced ones: the lines for scenes in
     another language), so the line still reads right: "Get the [hell] out" -> "Get the heck out".
     lines = [(line with its swears in [brackets], [swear, ...]), ...] -> [([clean word per swear], [chosen by]), ...]
-    The word list's [replacements] win; Gemma chooses the rest (gemma: may it be used), else a plain word."""
+    The word list's [replacements] win; Gemma chooses the rest (gemma: may it be used), else a plain word, or None
+    when there is no plain word for it (a crude word for a body part: better gone)."""
     global PM
     PM = pm
     out = []
@@ -501,25 +506,28 @@ def choose_for_lines(lines, pm, gemma=True):
         out.append((picks, ["word list" if p else None for p in picks]))
     ask = [k for k, (picks, _) in enumerate(out) if None in picks]
     if ask and gemma:
+        known = {}                       # a line said again ("Shit!") is asked about once
         try:
             with Chooser() as model:
                 for n, k in enumerate(ask, 1):
-                    print(f"\r    choosing words for the forced subtitles {n}/{len(ask)}", end="", flush=True)
+                    print(f"\r    choosing words for the subtitles {n}/{len(ask)}", end="", flush=True)
                     (line, swears), (picks, by) = lines[k], out[k]
                     open_slots = [j for j, p in enumerate(picks) if p is None]
                     for j in reversed(range(len(swears))):
                         if picks[j]:
                             line = _replace_nth(line, j, picks[j])
-                    got, who = choose_line(model, line, [swears[j] for j in open_slots], pm)
+                    if line not in known:
+                        known[line] = choose_line(model, line, [swears[j] for j in open_slots], pm)
+                    got, who = known[line]
                     for j, p in zip(open_slots, got):
                         picks[j], by[j] = p, who
             print()
         except Exception as e:     # the plain words below, then
-            print(f"\n    Gemma could not choose the forced subtitles' words ({first_line(e)}); plain ones are used.")
+            print(f"\n    Gemma could not choose the subtitles' words ({first_line(e)}); plain ones are used.")
     for (_, swears), (picks, by) in zip(lines, out):
         for j, p in enumerate(picks):
             if p is None:
-                picks[j], by[j] = default_word(swears[j]), "a plain default"
+                picks[j], by[j] = default_word(swears[j], None), "a plain default"
     return out
 
 
