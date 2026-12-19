@@ -25,7 +25,7 @@ decide, --conflicts auto lets three listens decide. --confirm double-checks wher
 Subtitle lookup order: --srt, then <name>.en.srt / <name>.srt next to the movie, then an English
 text subtitle track inside the file.
 """
-import argparse, bisect, gc, hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
+import argparse, bisect, difflib, gc, hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile, time
 from collections import Counter
 from pathlib import Path
 
@@ -1018,6 +1018,7 @@ def sidecar_srt(src):
 # With the Plex libraries set (in the window: "Plex libraries..."), ProfMute Editions go to the editions libraries.
 
 EDITION = "ProfMute"
+FAMILYCUT = "FamilyCut"      # the edition's name when the FamilyCut check (talk about sex) was run on the movie too
 EPISODE = re.compile(r"(?i)\bs(\d{1,3})[ ._-]?e\d{1,4}\b|\b(\d{1,2})x\d{2,3}\b")   # S01E02, s01.e02, 1x02
 SEASON = re.compile(r"(?i)^(season[ ._-]*\d+|specials?|s\d{1,3})$")              # a season folder's name
 LIBRARIES = ("movies", "clean_movies", "tv", "clean_tv")                         # keys of the saved setting
@@ -1042,7 +1043,7 @@ def load_plex():
     return {"url": plex["url"].strip(), "token": plex["token"].strip()} if ok else {}
 
 
-def tell_plex(out):
+def tell_plex(out, edition=EDITION):
     """A ProfMute Edition was written: ask the Plex server, when one is set, to scan its folder so it shows up at once.
     Never fails the job: the copy is made either way."""
     plex = load_plex()
@@ -1051,9 +1052,9 @@ def tell_plex(out):
     import plexscan
     try:
         said = plexscan.scan(plex["url"], plex["token"], Path(out).parent, "ProfMute")
-        print(said or "Plex: the ProfMute Edition is not in one of the server's libraries, so Plex was not asked to scan.")
+        print(said or f"Plex: the {edition} Edition is not in one of the server's libraries, so Plex was not asked to scan.")
     except plexscan.PlexError as e:
-        print(f"Plex could not be told about the ProfMute Edition: {e}")
+        print(f"Plex could not be told about the {edition} Edition: {e}")
 
 
 def _key(p):
@@ -1074,14 +1075,14 @@ def _parts(path, root):
         if _key(path) != _key(root) else []
 
 
-def with_edition(name):
-    """name with ProfMute's edition tag: an edition it has already keeps it ({edition-Extended ProfMute})."""
+def with_edition(name, edition=EDITION):
+    """name with ProfMute's edition tag (or FamilyCut's): an edition it has already keeps it ({edition-Extended ProfMute})."""
     m = re.search(r"\{edition-([^}]*)\}", name, re.IGNORECASE)
     if m:
-        if EDITION.lower() in m.group(1).lower():
+        if edition.lower() in m.group(1).lower():
             return name
-        return f"{name[:m.start()]}{{edition-{m.group(1).strip()} {EDITION}}}{name[m.end():]}"
-    return f"{name} {{edition-{EDITION}}}"
+        return f"{name[:m.start()]}{{edition-{m.group(1).strip()} {edition}}}{name[m.end():]}"
+    return f"{name} {{edition-{edition}}}"
 
 
 def clean_stem(stem):
@@ -1137,34 +1138,36 @@ def _movie_folders(src, libs):
     return [src.stem.rstrip(". ") or src.stem]
 
 
-def clean_names(src, libraries=None, out_dir=None, keep_layout=False, root=None):
+def clean_names(src, libraries=None, out_dir=None, keep_layout=False, root=None, edition=EDITION):
     """Where the ProfMute Edition of src goes (first), then the other places a ProfMute Edition of it may already be (for
-    "skip movies that already have a ProfMute Edition"). out_dir: the batch's output folder (keep_layout: the folders
+    "skip movies that already have a ProfMute Edition"); edition=FAMILYCUT: the same for a FamilyCut Edition, named and
+    placed as FamilyCut does it. out_dir: the batch's output folder (keep_layout: the folders
     below root, the folder that was added, are made again inside it); else the editions library, else beside it."""
     src, libs = Path(src), libraries or {}
+    loose = src.stem + (".clean.mkv" if edition == EDITION else f" {{edition-{edition}}}.mkv")    # an episode with no show folder
     if is_episode(src, libs):
         show, name, below = _show(src, libs)
         file = src.stem + ".mkv"
         if out_dir and not keep_layout:
-            first = Path(out_dir) / (src.stem + ".clean.mkv")       # all in one folder: no show folder to mark
+            first = Path(out_dir) / loose       # all in one folder: no show folder to mark
         elif out_dir and name:
             base = Path(out_dir)
             if root and show and inside(show, root) and _key(show) != _key(root):
                 base = base.joinpath(*_parts(show.parent, root))
-            first = base.joinpath(with_edition(name), *below, file)
+            first = base.joinpath(with_edition(name, edition), *below, file)
         elif out_dir:
-            first = Path(out_dir) / (src.stem + ".clean.mkv")
+            first = Path(out_dir) / loose
         elif libs.get("clean_tv") and name:
-            first = Path(libs["clean_tv"]).joinpath(with_edition(name), *below, file)
+            first = Path(libs["clean_tv"]).joinpath(with_edition(name, edition), *below, file)
         elif show:
-            first = show.parent.joinpath(with_edition(show.name), *below, file)
+            first = show.parent.joinpath(with_edition(show.name, edition), *below, file)
         else:
-            first = src.with_name(src.stem + ".clean.mkv")
-        others = [show.parent.joinpath(with_edition(show.name), *below, file)] if show else []
+            first = src.with_name(loose)
+        others = [show.parent.joinpath(with_edition(show.name, edition), *below, file)] if show else []
         if libs.get("clean_tv") and name:
-            others.append(Path(libs["clean_tv"]).joinpath(with_edition(name), *below, file))
+            others.append(Path(libs["clean_tv"]).joinpath(with_edition(name, edition), *below, file))
     else:
-        file = with_edition(src.stem) + ".mkv"
+        file = with_edition(src.stem, edition) + ".mkv"
         if out_dir and keep_layout and root and inside(src.parent, root) and _key(src.parent) != _key(root):
             first = Path(out_dir).joinpath(*_parts(src.parent, root), file)
         elif out_dir and keep_layout:
@@ -1178,7 +1181,8 @@ def clean_names(src, libraries=None, out_dir=None, keep_layout=False, root=None)
         others = [src.with_name(file)]
         if libs.get("clean_movies"):
             others.append(Path(libs["clean_movies"]).joinpath(*_movie_folders(src, libs), file))
-    others.append(src.with_name(src.stem + ".clean.mkv"))              # the name before 1.6.0
+    if edition == EDITION:
+        others.append(src.with_name(src.stem + ".clean.mkv"))          # the name before 1.6.0
     seen, out = set(), []
     for p in [first] + others:
         if _key(p) not in seen:
@@ -1298,6 +1302,10 @@ def split_hyphens(n, piece):
     return [(n, parts[0])] + [(n, Glued(x)) for x in parts[1:]]
 
 
+class Whole(list):
+    """A muted line's words in a subtitle: all of them go, also around a swear that is deleted by itself."""
+
+
 def cue_scan(text):
     """Split one subtitle cue into words and find its profanity.
 
@@ -1342,7 +1350,8 @@ def clean_cue(text, spoken=None, keep=(), delete=()):
     for j, phrase in enumerate(delete):
         phrase, word = phrase if isinstance(phrase, tuple) else (phrase, None)
         n = len(phrase)
-        i = next((i for i in range(len(toks) - n + 1) if toks[i:i + n] == list(phrase) and not taken & set(range(i, i + n))), None)
+        i = next((i for i in range(len(toks) - n + 1) if toks[i:i + n] == list(phrase)
+                  and (isinstance(phrase, Whole) or not taken & set(range(i, i + n)))), None)
         if i is not None:
             hits.append((("said", j), (i, n, " ".join(phrase))))
             if word:
@@ -1435,7 +1444,7 @@ def spoken_in_cues(cues, said):
     return out
 
 
-def picks_in_cues(cues, picks):
+def picks_in_cues(cues, picks, timed=True):
     """The transcript review's changes, as they apply to the subtitles: a kept word stays in its line, a muted
     phrase is deleted from it, or swapped for the word said in its place (a fourth item). The line is the one
     nearest the time (up to 1.5 s off, as in spoken_in_cues).
@@ -1460,18 +1469,49 @@ def picks_in_cues(cues, picks):
             if phrase and any(toks[i:i + len(phrase)] == phrase for i in range(len(toks))):
                 out.setdefault(k, (set(), []))[1].append((phrase, said[0]) if said and said[0] else phrase)
                 break
+    for s, e, text in picks.get("lines", []):
+        for k, phrase in line_in_cues(cues, s, e, text, timed):
+            out.setdefault(k, (set(), []))[1].append(Whole(phrase))
     return out
 
 
-def clean_srt(cues, spoken=None, picks=None):
+def line_in_cues(cues, start, end, text, timed=True):
+    """A whole line muted: what goes from the subtitles -> [(cue number, [tok, ...]), ...]. A heard line and the
+    subtitles rarely agree word for word or begin and end together, so in every cue near it goes the stretch from the
+    first to the last word they share; a cue said while the line is muted goes whole (timed: the cues' times can be
+    trusted). Rather a word too many than a word left to read."""
+    heard = [t for t in (norm(w)[1] for w in text.split()) if t]
+    out, best = [], (0.0, None)
+    for k, (cs, ce, cue) in enumerate(cues):
+        if cs > end + 1.5 or ce < start - 1.5:
+            continue
+        toks = [norm(TAGS.sub("", p))[1] for _, p in cue_scan(cue)[0]]
+        if not toks:
+            continue
+        inside = min(ce, end) - max(cs, start)
+        if timed and inside > 0 and cs >= start - 0.5 and ce <= end + 0.5:
+            out.append((k, toks))
+            continue
+        blocks = [b for b in difflib.SequenceMatcher(None, toks, heard, False).get_matching_blocks()
+                  if b.size >= min(2, len(heard))]
+        if blocks:
+            found = toks[blocks[0].a:blocks[-1].a + blocks[-1].size]
+            out.append((k, toks if len(found) >= 0.7 * len(toks) else found))
+        elif inside > best[0]:
+            best = (inside, (k, toks))
+    return out or ([best[1]] if timed and best[1] and best[0] >= 0.3 * (end - start) else [])
+
+
+def clean_srt(cues, spoken=None, picks=None, timed=True):
     """-> (text of a subtitle file with the profanity deleted, words deleted, cues dropped as empty)
     spoken = {(cue number, hit number): clean word} from spoken_in_cues(): those words are swapped in instead.
-    picks = the transcript review's changes (see apply_picks): kept words stay, muted phrases go too."""
+    picks = the transcript review's changes (see apply_picks): kept words stay, muted phrases and lines go
+    too. timed: the cues' times fit the movie."""
     def t(x):
         ms = max(0, round(x * 1000))
         return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
     blocks, deleted, dropped = [], 0, 0
-    changes = picks_in_cues(cues, picks) if picks else {}
+    changes = picks_in_cues(cues, picks, timed) if picks else {}
     for k, (cs, ce, text) in enumerate(cues):
         keep, delete = changes.get(k, ((), ()))
         new, n = clean_cue(text, {h: w for (c, h), w in (spoken or {}).items() if c == k}, keep, delete)
@@ -1964,21 +2004,26 @@ def review_mutes(state):
 
 
 PICKED = "you picked it in the transcript"   # the tag of a spot muted from the transcript review
+LINE = "you picked the line in the transcript"   # ... a whole line
 SAID = "you chose a word to say for it in the transcript"   # ... muted, with your word said in its place
 
 
 def apply_picks(hits, picks, speak=False):
     """The changes made in the transcript: picks = {"mute": [[start, end, words(, word to say)], ...],
-    "keep": [[start, end, word], ...]}. A kept word un-mutes every spot it overlaps; a picked one is muted where
+    "keep": [[start, end, word], ...], "lines": [[start, end, text], ...]}. A kept word un-mutes every spot it overlaps; a picked one is muted where
     Whisper heard it, and with speak, your word for it is said there (the speaking step takes it from picks).
+    A line (one the FamilyCut check flagged) is muted whole: no clean word is said inside it.
     -> (hits, lines for the log)"""
     keep, mute = [tuple(k) for k in picks.get("keep", [])], [tuple(m) for m in picks.get("mute", [])]
     said = lambda m: speak and len(m) > 3 and m[3]
     out = [h for h in hits if not any(h[0] < k[1] and k[0] < h[1] for k in keep)]
     out += [(m[0], m[1], m[2], SAID if said(m) else PICKED) for m in mute]
+    whole = [tuple(x) for x in picks.get("lines", [])]
+    out = [h for h in out if not any(x[0] <= (h[0] + h[1]) / 2 <= x[1] for x in whole)] + [(*x[:3], LINE) for x in whole]
     lines = sorted([f'{stamp(m[0])}  {m[2]}  ->  say "{m[3]}" (your word; muted if it does not come out right)' if said(m)
                     else f"{stamp(m[0])}  {m[2]}  ->  muted (you picked it)" for m in mute] +
-                   [f"{stamp(s)}  {text}  ->  kept (you un-muted it)" for s, e, text in keep])
+                   [f"{stamp(s)}  {text}  ->  kept (you un-muted it)" for s, e, text in keep] +
+                   [f"{stamp(s)}  {text}  ->  muted (you picked the line)" for s, e, text in whole])
     return sorted(out), lines
 
 
@@ -2017,7 +2062,8 @@ def finish_analysis(a, src, settings, out, fresh):
         state = dict(fresh, settings=settings, movie=movie_identity(src), answers={"conflicts": {}, "unresolved": {}})
     else:
         return
-    state["written"] = {"out": str(out), "when": time.strftime("%Y-%m-%d %H:%M")}
+    state["written"] = {"out": str(out), "when": time.strftime("%Y-%m-%d %H:%M"),
+                        "size": os.path.getsize(out)}
     save_review(a.keep_analysis, state)
     shutil.rmtree(review_clips(a.keep_analysis), ignore_errors=True)
     if a.from_review and os.path.normcase(os.path.abspath(a.from_review)) != \
@@ -2161,6 +2207,154 @@ def choose_clean_words(state, usable_cues):
             for s in sentences if not s["muted"] and s.get("picks") for j, (f, l) in enumerate(s["swears"])]
 
 
+# ---------------------------------------------------------------- the FamilyCut check: talk about sex
+
+CHECKS = {"both": ("sexual_talk", "orientation_talk"), "sex": ("sexual_talk",), "orientation": ("orientation_talk",)}
+
+
+def transcript_lines(words):
+    """Whisper's words grouped into lines to read: a new line after a pause, after a sentence of six words or
+    more, or after sixteen words. -> [[word index, ...], ...]"""
+    lines, line = [], []
+    for i, (s, e, text) in enumerate(words):
+        if line and (s - words[line[-1]][1] > 1.0 or len(line) >= 16 or
+                     (len(line) >= 6 and words[line[-1]][2].rstrip('"\')').endswith((".", "?", "!")))):
+            lines.append(line)
+            line = []
+        line.append(i)
+    if line:
+        lines.append(line)
+    return lines
+
+
+def heard_where(words, text, start, end):
+    """The words heard where a subtitle line was said: those that match its text (a subtitle is rarely word for word),
+    else whatever was heard in its time. -> (first, last word) or None: nothing was heard there."""
+    toks = [t for t in (norm(w)[1] for w in text.split()) if t]
+    near = [i for i, w in enumerate(words) if start - 1.5 <= w[0] <= end + 1.5]
+    if not near:
+        return None
+    blocks = [b for b in difflib.SequenceMatcher(None, [norm(words[i][2])[1] for i in near], toks, False).get_matching_blocks()
+              if b.size]
+    if sum(b.size for b in blocks) * 2 >= max(1, len(toks)):
+        return near[blocks[0].a], near[blocks[-1].a + blocks[-1].size - 1]
+    inside = [i for i in near if words[i][1] > start and words[i][0] < end]
+    return (inside[0], inside[-1]) if inside else None
+
+
+def join_flags(words, heard, read):
+    """The lines flagged in what was heard and in the subtitles (dialogue.read_lines' flags; a heard one's "cue" is the
+    number of its transcript line), as one list: a line both flagged is there once.
+    -> [{"start", "end", "text", "why": {kind: reason}, "by": ["heard", "subtitles"], "words": [first, last] or None}]"""
+    lines = transcript_lines(words)
+    out = [{"start": f["start"], "end": f["end"], "text": f["text"], "why": dict(f["why"]), "by": ["heard"],
+            "words": [lines[f["cue"]][0], lines[f["cue"]][-1]]} for f in heard]
+    for f in read:
+        at = heard_where(words, f["text"], f["start"], f["end"])
+        same = next((o for o in out if at and o["words"] and at[0] <= o["words"][1] and o["words"][0] <= at[1]), None)
+        if same:                                 # (the stretch that covers both)
+            a, b = min(same["words"][0], at[0]), max(same["words"][1], at[1])
+            same.update(words=[a, b], start=words[a][0], end=words[b][1], text=" ".join(w[2] for w in words[a:b + 1]),
+                        why={**f["why"], **same["why"]}, by=same["by"] if "subtitles" in same["by"] else same["by"] + ["subtitles"])
+        elif at:
+            out.append({"start": words[at[0]][0], "end": words[at[1]][1], "text": " ".join(w[2] for w in words[at[0]:at[1] + 1]),
+                        "why": dict(f["why"]), "by": ["subtitles"], "words": list(at)})
+        else:
+            out.append({"start": f["start"], "end": f["end"], "text": f["text"], "why": dict(f["why"]), "by": ["subtitles"],
+                        "words": None})
+    out.sort(key=lambda f: f["start"])
+    joined = []                                  # a subtitle line can have grown one flag into the next
+    for f in out:
+        last = joined[-1] if joined else None
+        if last and last["words"] and f["words"] and f["words"][0] <= last["words"][1]:
+            a, b = last["words"][0], max(last["words"][1], f["words"][1])
+            last.update(words=[a, b], end=words[b][1], text=" ".join(w[2] for w in words[a:b + 1]),
+                        why={**f["why"], **last["why"]}, by=sorted(set(last["by"] + f["by"])))
+        else:
+            joined.append(f)
+    return joined
+
+
+def check_dialogue(src, state):
+    """FamilyCut's check of what is said (dialogue.py): Gemma reads what Whisper heard, and the subtitles when they fit
+    the movie, and points out talk about sex and about sexual orientation. Both kinds are always looked for; which ones
+    you see is decided later. Nothing is muted by it. Whisper must be off the graphics card. -> state["dialogue"].
+    Raises when any line could not be read: a movie only half checked must not pass for a checked one."""
+    import torch
+    if not torch.cuda.is_available():
+        raise RuntimeError("it needs an NVIDIA graphics card")
+    torch.cuda.empty_cache()
+    import dialogue, plexscan, speak
+    words = state["words"]
+    lines = [(words[l[0]][0], words[l[-1]][1], " ".join(words[i][2] for i in l)) for l in transcript_lines(words)]
+    cues = [(s, e, flat(text)) for s, e, text in state["cues"]] if state["usable"] else []
+    print("FamilyCut check: looking for talk about sex and sexual orientation...")
+
+    def say(text, progress=None):
+        if progress is None:
+            print("    " + text.strip())
+        else:
+            print(f"\r    {text.strip()} ({progress:.0%})", end="\n" if progress >= 1 else "", flush=True)
+    cast = dialogue.plex_cast(src, load_plex(), plexscan, "ProfMute", say)
+    with speak.Chooser() as gemma:
+        if cast:
+            cast = dialogue.cast_sexes(gemma.ask, cast)
+        heard = dialogue.read_lines(gemma.ask, lines, cast, say, what="lines that were heard") if lines else {"flags": []}
+        read = dialogue.read_lines(gemma.ask, cues, cast, say, what="subtitle lines") if cues else {"flags": []}
+    flags = join_flags(words, heard["flags"], read["flags"])
+    print(f"FamilyCut check: {len(flags)} line(s) flagged.")
+    return {"q": dialogue.DIALOGUE_ID, "flags": flags, "subtitles": bool(cues), "when": time.strftime("%Y-%m-%d %H:%M")}
+
+
+def dialogue_checked(state):
+    """This analysis has the FamilyCut check, made with the questions as they are now."""
+    import dialogue
+    return (state.get("dialogue") or {}).get("q") == dialogue.DIALOGUE_ID
+
+
+def dialogue_flags(state, kinds=CHECKS["both"]):
+    """The lines the check flagged, for these kinds only (CHECKS) -> the flags, each with only those reasons."""
+    import dialogue
+    out = []
+    for f in (state.get("dialogue") or {}).get("flags") or []:
+        why = {k: v for k, v in f["why"].items() if dialogue.DIALOGUE_OPTION.get(k) in kinds}
+        if why:
+            out.append(dict(f, why=why))
+    return out
+
+
+def flag_words(flag):
+    """Why a line was flagged, in plain words: "sexual talk: about ..."."""
+    import dialogue
+    return "; ".join(f"{dialogue.KIND_WORDS.get(k, k)}: {v}" for k, v in flag["why"].items())
+
+
+def check_saved(path, src):
+    """The FamilyCut check added to a saved analysis that does not have it: nothing is listened to again. Its transcript
+    is then shown (again)."""
+    state = load_review(path, src)
+    if dialogue_checked(state):
+        return
+    try:
+        state["dialogue"] = check_dialogue(src, state)
+    except Exception as e:
+        sys.exit(f"The FamilyCut check could not be done ({first_line(e)}), so no FamilyCut Edition is made of this movie. "
+                 "What was heard is kept: start it again to try the check again, or turn the check off to make a "
+                 "ProfMute Edition.")
+    state["transcript_done"] = False
+    save_review(path, state)
+
+
+def made_here(analysis, out):
+    """This very edition was written by ProfMute, as the analysis kept with it says: not by FamilyCut, which may have
+    cut scenes out of it."""
+    try:
+        written = json.loads(Path(analysis).read_text(encoding="utf-8"))["written"]
+        return _key(written["out"]) == _key(out) and written["size"] == os.path.getsize(out)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -2214,6 +2408,14 @@ def main():
                     "again with the same FILE (and settings), it is used instead of listening again")
     ap.add_argument("--keep-review", action="store_true", help="with --from-review: keep the saved analysis after "
                                                                "writing (FamilyCut writes again from the same one)")
+    ap.add_argument("--dialogue-check", nargs="?", const="both", choices=tuple(CHECKS), help="the FamilyCut check: also "
+                    "point out talk about sex and sexual orientation (or one of them). The lines are listed, not muted; "
+                    "mute them in the window's transcript. The result is a FamilyCut Edition. Needs an NVIDIA graphics "
+                    "card; downloads about 7 GB on first use")
+    ap.add_argument("--heard-before", metavar="FILE", help="with --review-file: an analysis of this movie kept with "
+                    "another edition of it, used (with its answers and changes) instead of listening again")
+    ap.add_argument("--replace", action="store_true", help="with --dialogue-check: write over a FamilyCut Edition that "
+                    "ProfMute did not make (FamilyCut may have cut scenes out of it)")
     ap.add_argument("--list-models", action="store_true", help="print the models of models.txt as JSON and exit")
     ap.add_argument("--version", action="version", version=f"ProfMute {__version__}")
     a = ap.parse_args()
@@ -2232,7 +2434,8 @@ def main():
         sys.exit(f"file not found: {src}")
     if a.srt and not Path(a.srt).is_file():
         sys.exit(f"subtitle file not found: {a.srt}")
-    out = Path(a.out) if a.out else clean_names(src, load_libraries())[0]
+    edition = FAMILYCUT if a.dialogue_check else EDITION
+    out = Path(a.out) if a.out else clean_names(src, load_libraries(), edition=edition)[0]
     log = (Path(a.log_dir) if a.log_dir else HERE / "log") / (src.stem + ".profmute.txt")
     if out.suffix.lower() != ".mkv":
         sys.exit(f"the output file must end in .mkv: {out}")
@@ -2243,6 +2446,10 @@ def main():
         sys.exit(f"the clean subtitle file must end in .srt: {out_srt}")
     if a.srt and out_srt.resolve() == Path(a.srt).resolve():
         sys.exit("the clean subtitle file is the subtitle file being read; pick a different name")
+    if a.dialogue_check and not a.dry and not a.sound_only and not a.replace and out.exists() and \
+            not made_here(a.keep_analysis or "", out):
+        sys.exit(f"{out} is already there and was not made by ProfMute: FamilyCut may have cut scenes out of it, and "
+                 "ProfMute cuts nothing. It is left as it is.")
     rules = use_words(a.words)
     model_name = a.model or load_models()[0][0]
     need_ffmpeg()
@@ -2253,17 +2460,29 @@ def main():
     # with --review-file: analyse only, and save the questions for later; with --from-review: write, with the answers
     later = bool(a.review_file) and not a.dry
     settings = analysis_settings(a, src, rules, model_name)
+    if later and a.heard_before and not review_is_current(a.review_file, settings, src) and \
+            review_is_current(a.heard_before, settings, src):
+        state = load_review(a.heard_before, src)
+        for k in ("written", "transcript_done", "familycut_seeded"):
+            state.pop(k, None)
+        save_review(a.review_file, state)
     if later and review_is_current(a.review_file, settings, src):
         print("Already analysed in an earlier batch: using that, and any answers you gave.")
+        if a.dialogue_check:
+            check_saved(a.review_file, src)
         return
     if a.keep_analysis and not a.from_review and not later and not a.dry and \
             review_is_current(a.keep_analysis, settings, src):
         print("Using what ProfMute heard when it last made this ProfMute Edition, with your answers and changes then: "
               "no listening.")
         a.from_review = a.keep_analysis
+        if a.dialogue_check:
+            check_saved(a.from_review, src)
     picked_lines, picks, fresh = [], {}, None
     if a.from_review:
         state, model = load_review(a.from_review, src), None
+        if a.dialogue_check and not dialogue_checked(state):
+            sys.exit("The FamilyCut check has not been done for this movie, so no FamilyCut Edition is made of it.")
         hits, conflict_lines, decided = review_mutes(state)
         picks = state.get("picks") or {}
         hits, picked_lines = apply_picks(hits, picks, a.speak and not a.no_separate)
@@ -2277,12 +2496,24 @@ def main():
             shutil.rmtree(clips, ignore_errors=True)
             Path(clips).mkdir(parents=True, exist_ok=True)
         state, model = analyse(a, src, out, out_srt, model_name, rules, later, clips)
+        if a.dialogue_check and not later:
+            model = None              # Whisper is done: the graphics card is for Gemma now
+            gc.collect()
+            try:
+                state["dialogue"] = check_dialogue(src, state)
+            except Exception as e:
+                sys.exit(f"The FamilyCut check could not be done ({first_line(e)}), so no FamilyCut Edition is made of this "
+                         "movie. Try again, or leave the check out to make a ProfMute Edition.")
         fresh = json.loads(json.dumps(state)) if a.keep_analysis and not later else None   # before padding notes
         if later:
             save_review(a.review_file, dict(state, settings=settings, movie=movie_identity(src),
                                             answers={"conflicts": {}, "unresolved": {}}))
             asks = len(state["pending"]) + len(state["questions"])
             print(f"Analysed: {len(state['hits'])} spot(s) to mute so far, {asks} question(s) saved for later.")
+            if a.dialogue_check:          # (saved first: what was heard is not lost if the check fails)
+                model = state = None
+                gc.collect()
+                check_saved(a.review_file, src)
             return
     words, cues, notes = state["words"], [tuple(c) for c in state["cues"]], state["notes"]
     usable_cues = cues if state["usable"] else []
@@ -2320,13 +2551,23 @@ def main():
             merged = [(s, e, w, ", ".join(filter(None, [tag, "also front left/right"])) if i in also_front else tag)
                       for i, (s, e, w, tag) in enumerate(merged)]
 
+    flagged_lines = []
+    if a.dialogue_check:
+        flags = dialogue_flags(state, CHECKS[a.dialogue_check])
+        quiet = lambda f: sum(max(0.0, min(f["end"], e) - max(f["start"], s)) for s, e, *_ in merged) / max(0.01, f["end"] - f["start"])
+        gone = [quiet(f) for f in flags]
+        flagged_lines = [f"{stamp(f['start'])}  {f['text']}  ->  " + ("muted" if q > 0.9 else "partly muted" if q > 0.02
+                         else "left in") + f" ({flag_words(f)})" for f, q in zip(flags, gone)]
+        notes.append(f"FamilyCut check: what was heard{' and the subtitles were' if state['dialogue'].get('subtitles') else ' was'} "
+                     f"read; {len(flags)} line(s) flagged, {sum(q > 0.9 for q in gone)} muted. The pictures are not checked.")
+
     # subtitles with the same words deleted, written next to the ProfMute Edition once that exists
     srt_text = None
     # your words from the transcript go in the subtitles only where they were said (below); until then, deleted
     said_only = lambda done: dict(picks, mute=[m[:3] + [m[3]] if len(m) > 3 and m[3] and any(h[0] < m[1] and m[0] < h[1] for h in done)
                                                else m[:3] for m in picks.get("mute", [])])
     if cues and merged and not a.dry:
-        srt_text, deleted, dropped = clean_srt(cues, picks=said_only([]))
+        srt_text, deleted, dropped = clean_srt(cues, picks=said_only([]), timed=state["usable"])
         notes.append(f"Clean subtitles: {out_srt} ({deleted} word(s) deleted, {dropped} line(s) dropped as empty).")
 
     with open(log, "w", encoding="utf-8") as f:
@@ -2340,6 +2581,9 @@ def main():
                     + "\n".join(unresolved_lines) + "\n")
         if picked_lines:
             f.write("\nTRANSCRIPT - your changes in the transcript review:\n" + "\n".join(picked_lines) + "\n")
+        if flagged_lines:
+            f.write("\nFLAGGED - talk about sex or sexual orientation, found by the FamilyCut check:\n"
+                    + "\n".join(flagged_lines) + "\n")
         f.write("\n" + "\n".join(notes) + "\n")
     print(f"Found {len(merged)} spots to mute. Log: {log}")
     if picked_lines:
@@ -2348,13 +2592,15 @@ def main():
         print(f"    CONFLICT   {line}")
     for line in unresolved_lines:
         print(f"    UNRESOLVED {line}")
+    for line in flagged_lines:
+        print(f"    FLAGGED    {line}")
     if a.dry or not merged:
         if a.from_review and not a.dry and not a.keep_review and not a.keep_analysis:
             drop_review(a.from_review)
         return
 
     print("4/4 Writing the clean sound (lossless, for FamilyCut)..." if a.sound_only else
-          "4/4 Writing the ProfMute Edition (video copied, only the audio is re-encoded)...")
+          f"4/4 Writing the {edition} Edition (video copied, only the audio is re-encoded)...")
     voice, trouble, speaking = None, None, None
     forced, forced_log = None, []
     if not a.sound_only:      # the forced subtitles' clean words: Gemma (when on this PC) has the graphics card here
@@ -2384,7 +2630,7 @@ def main():
         if a.speak and not trouble:
             import speak
             span_of = lambda s, e: next(i for i, m in enumerate(merged) if m[0] <= s + 1e-6 and e <= m[1] + 1e-6)
-            sentences = speak.plan_sentences([(s, e, w, span_of(s, e)) for s, e, w, tag in hits if tag != PICKED],
+            sentences = speak.plan_sentences([(s, e, w, span_of(s, e)) for s, e, w, tag in hits if tag not in (PICKED, LINE)],
                                              words, usable_cues)   # a word you only muted in the transcript stays muted
             # chosen before: Gemma's while listening, yours in the transcript review (only the rest are asked now)
             chosen = [(s, e, w, by) for s, e, _, w, by in state.get("say", [])] +                      [(s, e, w, "you") for s, e, _, w in picks.get("say", [])] +                      [(m[0], m[1], m[3], "you") for m in picks.get("mute", []) if len(m) > 3 and m[3]]
@@ -2443,7 +2689,7 @@ def main():
         out_srt.write_text(srt_text, encoding="utf-8")
         print("Clean subtitles:", out_srt)
     if not a.sound_only:          # the sound alone is FamilyCut's work file, not a copy for Plex
-        tell_plex(out)
+        tell_plex(out, edition)
     finish_analysis(a, src, settings, out, fresh)
 
 

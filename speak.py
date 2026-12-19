@@ -360,6 +360,21 @@ class Chooser:
         self.proc.kill()
         self.proc.wait()
 
+    def ask(self, content, max_tokens, system=None):
+        """One question with a JSON answer (the FamilyCut check, dialogue.py). -> the answer, or {"error": ...}."""
+        messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": content}]
+        body = {"messages": messages, "temperature": 0, "max_tokens": max_tokens,
+                "response_format": {"type": "json_object"}, "chat_template_kwargs": {"enable_thinking": False},
+                "logit_bias": [["<|channel>", False]]}
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/chat/completions", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"})
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                text = json.loads(r.read())["choices"][0]["message"].get("content") or ""
+            return json.loads(re.search(r"\{.*\}", text, re.S).group(0))
+        except Exception as e:
+            return {"error": str(e)[:200] or type(e).__name__}
+
     def rewrite(self, line, nudge=""):
         messages = [{"role": "system", "content": STYLE}]
         for q, picks in EXAMPLES:

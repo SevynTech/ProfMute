@@ -560,19 +560,7 @@ def mask(word):
     return "".join(out)
 
 
-def transcript_lines(words):
-    """Whisper's words grouped into lines to read: a new line after a pause, after a sentence of six words or
-    more, or after sixteen words. -> [[word index, ...], ...]"""
-    lines, line = [], []
-    for i, (s, e, text) in enumerate(words):
-        if line and (s - words[line[-1]][1] > 1.0 or len(line) >= 16 or
-                     (len(line) >= 6 and words[line[-1]][2].rstrip('"\')').endswith((".", "?", "!")))):
-            lines.append(line)
-            line = []
-        line.append(i)
-    if line:
-        lines.append(line)
-    return lines
+transcript_lines = profmute.transcript_lines
 
 
 class Transcript:
