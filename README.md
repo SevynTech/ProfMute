@@ -268,12 +268,19 @@ that. Tick **FamilyCut check** under "This run", and ProfMute looks for it too:
 
 1. It listens to the movie as always.
 2. A local AI (Gemma 4, the one FamilyCut uses, asked the same questions) reads what was heard, and the subtitles when
-   there are any. A line found in either one is flagged, so it also works without subtitles.
+   there are any. A line found in either one is flagged.
 3. The transcript opens with the flagged lines highlighted. **Next** and **Previous** go from one to the next, with the
    reason the AI gave. For each one, press **Mute this line**, click only the words you want muted, or leave it in.
 
 **A flag is only a question for you: nothing is muted by itself.** The AI flags too much rather than too little, so
 some flagged lines will be fine, and it can still miss one.
+
+**Give it an accurate English subtitle file.** Without one, ProfMute only has what it hears, and it misses far more:
+mumbled words, words it hears wrong, and lines in another language. In one test movie it missed 24 of 63 lines by
+hearing alone, and only 4 with the subtitles. Put an `.srt` next to the movie with the same name, or use **Set
+subtitle...**; text subtitles inside the movie count too. If a movie has none, ProfMute says so before it starts, and
+you choose: add one, leave the movie out, or check it anyway. Subtitles that turn out not to fit the movie are not
+used, and the messages and the transcript say that.
 
 **The result is called a FamilyCut Edition**, not a ProfMute Edition, because talk about sex was checked too, not only
 the swearing. That way the name always means the same thing. **The pictures are not checked**: for scenes to cut, use

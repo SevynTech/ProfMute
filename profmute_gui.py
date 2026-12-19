@@ -9,6 +9,7 @@ command line version does applies here too. The word list (words.txt) and the mo
 import bisect, codecs, hashlib, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time
 import tkinter as tk
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tkinter import filedialog, font, messagebox, ttk
 
@@ -193,6 +194,7 @@ CHECK_TIP = ("For a movie you know has no scenes to cut, but that may have talk 
              "On: after ProfMute has listened to the movie, a local AI (Gemma 4, the one FamilyCut uses) reads what was "
              "heard, and the subtitles when there are any, and points out those lines. They are only pointed out, not "
              "muted: the transcript opens with them highlighted, and you mute a line, mute single words, or leave it in.\n\n"
+             "Give it an accurate English subtitle file: by hearing alone it misses far more.\n\n"
              "Which talk it looks for is set in Settings... > What to flag. A movie ProfMute has already listened to is "
              "checked without listening again. It takes a few minutes a movie, needs an NVIDIA graphics card, and "
              "downloads about 7 GB the first time (nothing, if FamilyCut or \"Speak a clean word\" has it already).\n\n"
@@ -666,6 +668,9 @@ class Transcript:
             (f"\nThe FamilyCut check points out {len(self.flags)} line(s), highlighted. They are not muted: decide each "
              "one below. A line left as it is stays in." if self.flags else
              "\nThe FamilyCut check found no talk about sex." if data.get("dialogue") else ""))).pack(anchor="w", pady=(2, 8))
+        if data.get("dialogue") and not data["dialogue"].get("subtitles"):
+            ttk.Label(box, text=profmute.NO_SUBTITLES, wraplength=1000, justify="left",
+                      foreground="#fbbf24" if dark else "#b45309").pack(anchor="w", pady=(0, 8))
         if self.flags:
             self.flag_bar(box)
 
@@ -778,7 +783,9 @@ class Transcript:
             t.see(where[0][0])
         by = ("heard, and in the subtitles" if len(f["by"]) > 1 else "heard" if f["by"] == ["heard"] else
               "in the subtitles; ProfMute heard it differently" if f["words"] else "in the subtitles; ProfMute did not hear it")
-        self.flag_why.configure(text=f"{profmute.stamp(f['start'])[:8]}   {profmute.flag_words(f)}   ({by})")
+        said = " / ".join(f.get("read") or []) if f["words"] else ""       # (often not what was heard)
+        self.flag_why.configure(text=f"{profmute.stamp(f['start'])[:8]}   {profmute.flag_words(f)}   ({by})"
+                                     + (f"\nThe subtitles say: \u201c{said}\u201d" if said else ""))
         self.tell()
 
     def flag_ranges(self, n):
@@ -2756,7 +2763,58 @@ class App(ttk.Frame):
                 for j in jobs:
                     self.mark(j["movie"], "")
                 return None
+        if self.checking() and jobs:
+            jobs, left_out = self.ask_subtitles(jobs)
+            if jobs is None:
+                return None
+            skipped += left_out
         return jobs, skipped
+
+    def ask_subtitles(self, jobs):
+        """Before the FamilyCut check of movies without English subtitles: how much they matter, and what to do.
+        -> (the jobs to run, how many were left out), or (None, 0): do not start."""
+        before = self.status.get()
+        self.status.set("Looking for subtitles...")
+        self.root.update_idletasks()
+        with ThreadPoolExecutor(8) as pool:
+            there = list(pool.map(lambda j: bool(j["srt"]) or profmute.has_subtitles(j["movie"]), jobs))
+        self.status.set(before)
+        without = [j for j, has in zip(jobs, there) if not has]
+        if not without:
+            return jobs, 0
+        one = len(without) == 1
+        buttons = ([("Choose a subtitle file...", "choose")] if one else []) + [("Don't start: I'll add subtitles", "stop")] + (
+            [("Only run the movies with subtitles", "with")] if len(without) < len(jobs) else []) + [
+            ("Check without subtitles", "go")]
+        answer = libraryview.ask_buttons(self.root, "ProfMute - no subtitles", (
+            ("This movie has no English subtitles:" if one else f"These {len(without)} movies have no English subtitles:")
+            + "\n\n" + "\n".join(f"    {j['title']}" for j in without[:8])
+            + (f"\n    and {len(without) - 8} more" if len(without) > 8 else "")
+            + "\n\nAn accurate subtitle file is very important for the FamilyCut check. Without one, ProfMute only has what it "
+            "hears, and it misses far more: mumbled words, words it hears wrong, and lines in another language. In one test "
+            "movie it missed 24 of 63 lines by hearing alone, and only 4 with the subtitles.\n\n"
+            "Put an English .srt file next to the movie, with the same name, or pick the movie and press Set subtitle... "
+            "Use an accurate one, ideally from the disc or the official release."), buttons,
+            "choose" if one else "stop", self.title_bar)
+        if answer == "choose":
+            p = filedialog.askopenfilename(parent=self.root, title=f"Subtitle file for {without[0]['title']}", filetypes=SUBS,
+                                           initialdir=os.path.dirname(without[0]["movie"]))
+            if p:
+                p = os.path.normpath(p)
+                self.subs[os.path.normcase(without[0]["movie"])] = p
+                self.save_subs([without[0]["movie"]])
+                without[0]["srt"] = p
+                without[0]["cmd"] += ["--srt", p]
+                return jobs, 0
+            answer = None
+        if answer == "go":
+            return jobs, 0
+        for j in without if answer == "with" else jobs:
+            self.mark(j["movie"], "No subtitles: left out" if answer == "with" else "")
+        if answer == "with":
+            self.notes += [f"Left out: {j['title']} has no English subtitles." for j in without]
+            return [j for j in jobs if j not in without], len(without)
+        return None, 0
 
     def in_rounds(self, jobs, add=False):
         """Listen to every movie, then the questions and transcripts, then write (see LATER_TIP): each job gets
@@ -3257,6 +3315,8 @@ class App(ttk.Frame):
             row = f"Listened: {asks} question(s)" if asks else "Listened: no questions"
             if job.get("check") and data:
                 row += f", {len(profmute.dialogue_flags(data, self.check_kinds()))} flagged"
+                if not (data.get("dialogue") or {}).get("subtitles"):
+                    row += " (no subtitles)"
             if self.fc and job["listened"]:
                 self.seed_familycut(job)                # FamilyCut's word swaps, before the questions
         else:

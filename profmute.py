@@ -1222,6 +1222,23 @@ def find_subtitle(src, tmp):
     return p, f"subtitle track {k} inside the file"
 
 
+def has_subtitles(src):
+    """There are English subtitles the checks can read: a .srt next to the movie, or a text track inside it (not one
+    with only the forced lines)."""
+    if sidecar_srt(Path(src)):
+        return True
+    r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "s", "-show_entries",
+                        "stream=codec_type,codec_name:stream_disposition=forced:stream_tags=language", "-of", "json", str(src)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        streams = json.loads(r.stdout or "{}").get("streams", [])
+    except ValueError:
+        return False
+    return any(s.get("codec_name") in TEXT_SUBS and english_subtitles(s) and not (s.get("disposition") or {}).get("forced")
+               for s in streams)
+
+
 def find_subsync():
     """SubSync (it puts subtitles in step with their movie; it comes with ProfMute): (its Python, subsync.py), from
     SUBSYNC_DIR, where its installer puts it, or next to this program's folder. None when it is not there."""
@@ -2212,6 +2229,10 @@ def choose_clean_words(state, usable_cues):
 CHECKS = {"both": ("sexual_talk", "orientation_talk"), "sex": ("sexual_talk",), "orientation": ("orientation_talk",)}
 
 
+NO_SUBTITLES = ("No subtitles that fit this movie: the FamilyCut check only goes by what ProfMute hears, and misses far more "
+                "that way. With an accurate English subtitle file it finds much more.")
+
+
 def transcript_lines(words):
     """Whisper's words grouped into lines to read: a new line after a pause, after a sentence of six words or
     more, or after sixteen words. -> [[word index, ...], ...]"""
@@ -2229,50 +2250,55 @@ def transcript_lines(words):
 
 def heard_where(words, text, start, end):
     """The words heard where a subtitle line was said: those that match its text (a subtitle is rarely word for word),
-    else whatever was heard in its time. -> (first, last word) or None: nothing was heard there."""
+    with whatever was heard at its edges in place of words that do not match; else whatever was heard in its time.
+    -> (first, last word) or None: nothing was heard there."""
     toks = [t for t in (norm(w)[1] for w in text.split()) if t]
     near = [i for i, w in enumerate(words) if start - 1.5 <= w[0] <= end + 1.5]
     if not near:
         return None
+    inside = [i for i in near if start <= (words[i][0] + words[i][1]) / 2 <= end]
     blocks = [b for b in difflib.SequenceMatcher(None, [norm(words[i][2])[1] for i in near], toks, False).get_matching_blocks()
               if b.size]
     if sum(b.size for b in blocks) * 2 >= max(1, len(toks)):
-        return near[blocks[0].a], near[blocks[-1].a + blocks[-1].size - 1]
-    inside = [i for i in near if words[i][1] > start and words[i][0] < end]
+        a, b = near[blocks[0].a], near[blocks[-1].a + blocks[-1].size - 1]
+        before, after = blocks[0].b, len(toks) - blocks[-1].b - blocks[-1].size
+        if inside:                  # its first or last words were heard as something else: as many as are missing
+            a, b = min(a, max(inside[0], a - before)), max(b, min(inside[-1], b + after))
+        return a, b
+    inside = inside or [i for i in near if words[i][1] > start and words[i][0] < end]
     return (inside[0], inside[-1]) if inside else None
 
 
 def join_flags(words, heard, read):
     """The lines flagged in what was heard and in the subtitles (dialogue.read_lines' flags; a heard one's "cue" is the
-    number of its transcript line), as one list: a line both flagged is there once.
-    -> [{"start", "end", "text", "why": {kind: reason}, "by": ["heard", "subtitles"], "words": [first, last] or None}]"""
+    number of its transcript line), as one list: a line both flagged is there once. A line from the subtitles lasts as
+    long as the subtitle does, up to the next word heard: a word ProfMute did not hear at its edge is in it too.
+    -> [{"start", "end", "text", "read": [what the subtitles say], "why": {kind: reason}, "by": ["heard", "subtitles"],
+    "words": [first, last] or None}]"""
     lines = transcript_lines(words)
-    out = [{"start": f["start"], "end": f["end"], "text": f["text"], "why": dict(f["why"]), "by": ["heard"],
-            "words": [lines[f["cue"]][0], lines[f["cue"]][-1]]} for f in heard]
+    out = [dict(f, by=["heard"], read=[], words=[lines[f["cue"]][0], lines[f["cue"]][-1]]) for f in heard]
     for f in read:
         at = heard_where(words, f["text"], f["start"], f["end"])
-        same = next((o for o in out if at and o["words"] and at[0] <= o["words"][1] and o["words"][0] <= at[1]), None)
-        if same:                                 # (the stretch that covers both)
-            a, b = min(same["words"][0], at[0]), max(same["words"][1], at[1])
-            same.update(words=[a, b], start=words[a][0], end=words[b][1], text=" ".join(w[2] for w in words[a:b + 1]),
-                        why={**f["why"], **same["why"]}, by=same["by"] if "subtitles" in same["by"] else same["by"] + ["subtitles"])
-        elif at:
-            out.append({"start": words[at[0]][0], "end": words[at[1]][1], "text": " ".join(w[2] for w in words[at[0]:at[1] + 1]),
-                        "why": dict(f["why"]), "by": ["subtitles"], "words": list(at)})
-        else:
-            out.append({"start": f["start"], "end": f["end"], "text": f["text"], "why": dict(f["why"]), "by": ["subtitles"],
-                        "words": None})
-    out.sort(key=lambda f: f["start"])
-    joined = []                                  # a subtitle line can have grown one flag into the next
-    for f in out:
-        last = joined[-1] if joined else None
-        if last and last["words"] and f["words"] and f["words"][0] <= last["words"][1]:
+        start, end = f["start"], f["end"]
+        if at:
+            start = min(words[at[0]][0], max(start, words[at[0] - 1][1] if at[0] else 0.0))
+            end = max(words[at[1]][1], min(end, words[at[1] + 1][0] if at[1] + 1 < len(words) else end))
+        out.append({"start": start, "end": end, "text": f["text"], "read": [f["text"]], "why": f["why"],
+                    "by": ["subtitles"], "words": list(at) if at else None})
+    joined = []                                  # those that share a word are one
+    for f in sorted(out, key=lambda f: (f["words"][0] if f["words"] else bisect.bisect([w[0] for w in words], f["start"]), f["start"])):
+        f = {k: f[k] for k in ("start", "end", "text", "read", "why", "by", "words")}
+        last = next((o for o in reversed(joined) if o["words"]), None)
+        if last and f["words"] and f["words"][0] <= last["words"][1]:
             a, b = last["words"][0], max(last["words"][1], f["words"][1])
-            last.update(words=[a, b], end=words[b][1], text=" ".join(w[2] for w in words[a:b + 1]),
+            last.update(words=[a, b], start=min(last["start"], f["start"]), end=max(last["end"], f["end"]),
+                        text=" ".join(w[2] for w in words[a:b + 1]), read=last["read"] + [x for x in f["read"] if x not in last["read"]],
                         why={**f["why"], **last["why"]}, by=sorted(set(last["by"] + f["by"])))
+            if last["by"] == ["subtitles"]:
+                last["text"] = " ".join(last["read"])
         else:
-            joined.append(f)
-    return joined
+            joined.append(dict(f, why=dict(f["why"])))
+    return sorted(joined, key=lambda f: f["start"])
 
 
 def check_dialogue(src, state):
@@ -2289,6 +2315,8 @@ def check_dialogue(src, state):
     words = state["words"]
     lines = [(words[l[0]][0], words[l[-1]][1], " ".join(words[i][2] for i in l)) for l in transcript_lines(words)]
     cues = [(s, e, flat(text)) for s, e, text in state["cues"]] if state["usable"] else []
+    if not cues:
+        print("    " + NO_SUBTITLES)
     print("3/4 FamilyCut check: looking for talk about sex and sexual orientation...")
 
     def say(text, progress=None):
@@ -2561,6 +2589,8 @@ def main():
                          else "left in") + f" ({flag_words(f)})" for f, q in zip(flags, gone)]
         notes.append(f"FamilyCut check: what was heard{' and the subtitles were' if state['dialogue'].get('subtitles') else ' was'} "
                      f"read; {len(flags)} line(s) flagged, {sum(q > 0.9 for q in gone)} muted. The pictures are not checked.")
+        if not state["dialogue"].get("subtitles"):
+            notes.append(NO_SUBTITLES)
 
     # subtitles with the same words deleted, written next to the ProfMute Edition once that exists
     srt_text = None

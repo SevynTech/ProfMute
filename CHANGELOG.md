@@ -11,6 +11,9 @@
   was checked too, not only the swearing. The pictures are not checked. If the check fails on a movie, no edition of it
   is written. A FamilyCut Edition that FamilyCut made is never replaced without asking you, because it may have scenes
   cut out of it.
+- **An accurate subtitle file matters a lot for this check.** By hearing alone it misses far more (in one test movie 24
+  of 63 lines, against 4 with the subtitles). Before it starts, ProfMute tells you which movies have no English
+  subtitles, and you can add them, leave those movies out, or check them anyway.
 - A movie ProfMute has listened to before is checked without listening to it again.
 
 ## 2.0.2 - 2026-12-15
