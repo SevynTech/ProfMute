@@ -31,7 +31,7 @@ from pathlib import Path
 
 import downloads, logins
 
-__version__ = "2.0.2"
+__version__ = "2.0.3"
 HERE = Path(__file__).resolve().parent
 # Programs (ffmpeg and the like) are only run from where they are installed: without this, Windows looks in the current
 # folder first. The programs started from here inherit it.
@@ -2288,7 +2288,7 @@ def check_dialogue(src, state):
     words = state["words"]
     lines = [(words[l[0]][0], words[l[-1]][1], " ".join(words[i][2] for i in l)) for l in transcript_lines(words)]
     cues = [(s, e, flat(text)) for s, e, text in state["cues"]] if state["usable"] else []
-    print("FamilyCut check: looking for talk about sex and sexual orientation...")
+    print("3/4 FamilyCut check: looking for talk about sex and sexual orientation...")
 
     def say(text, progress=None):
         if progress is None:

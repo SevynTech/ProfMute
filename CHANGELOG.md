@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.3 - not released yet
+
+- **FamilyCut check**, for a movie you know has no scenes to cut but that may still have talk about sex or sexual
+  orientation. Tick it in the main window, and after listening a local AI reads what was heard, and the subtitles when
+  there are any, and points out those lines. The transcript opens with them highlighted: mute a whole line, mute a word
+  of it, or leave it in. Nothing is muted by itself. It asks the same questions as FamilyCut's scan, and
+  **Settings > What to flag** has the same two choices.
+- **With the check on, the result is called a FamilyCut Edition** instead of a ProfMute Edition, because talk about sex
+  was checked too, not only the swearing. The pictures are not checked. If the check fails on a movie, no edition of it
+  is written. A FamilyCut Edition that FamilyCut made is never replaced without asking you, because it may have scenes
+  cut out of it.
+- A movie ProfMute has listened to before is checked without listening to it again.
+
 ## 2.0.2 - 2026-12-15
 
 - **The movie's own subtitle tracks.** A ProfMute Edition kept the English subtitle tracks inside the movie as they

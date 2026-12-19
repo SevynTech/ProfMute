@@ -93,6 +93,9 @@ both. FamilyCut's installer installs ProfMute too; ProfMute on its own never nee
 When you cut nothing in FamilyCut but still want the swearing gone, it is still a FamilyCut Edition:
 ProfMute writes it for FamilyCut with the picture copied as it is, so it takes minutes.
 
+For a movie you already know has no scenes to cut, ProfMute can look for talk about sex by itself: see
+[The FamilyCut check](#the-familycut-check).
+
 ## Another sister: SubSync
 
 [SubSync](https://github.com/SevynTech/SubSync) puts a subtitle file back in step with its movie:
@@ -258,10 +261,38 @@ FamilyCut's **Forget the scan...**: what ProfMute heard and your answers are del
 edition again listens again and asks you again. The movie and its ProfMute Edition are not touched,
 and **Review...** still works from the log.
 
+### The FamilyCut check
+
+Some movies have no scenes to cut, but still have talk about sex or sexual orientation. A word list does not catch
+that. Tick **FamilyCut check** under "This run", and ProfMute looks for it too:
+
+1. It listens to the movie as always.
+2. A local AI (Gemma 4, the one FamilyCut uses, asked the same questions) reads what was heard, and the subtitles when
+   there are any. A line found in either one is flagged, so it also works without subtitles.
+3. The transcript opens with the flagged lines highlighted. **Next** and **Previous** go from one to the next, with the
+   reason the AI gave. For each one, press **Mute this line**, click only the words you want muted, or leave it in.
+
+**A flag is only a question for you: nothing is muted by itself.** The AI flags too much rather than too little, so
+some flagged lines will be fine, and it can still miss one.
+
+**The result is called a FamilyCut Edition**, not a ProfMute Edition, because talk about sex was checked too, not only
+the swearing. That way the name always means the same thing. **The pictures are not checked**: for scenes to cut, use
+[FamilyCut](https://github.com/SevynTech/FamilyCut) itself.
+
+- **Settings > What to flag** has the two kinds of talk it looks for: sexual talk, and talk about a same-sex
+  relationship or sexual orientation. Untick one you do not want to be asked about.
+- A movie ProfMute has listened to before, and still has what it heard, is not listened to again.
+- If the check fails on a movie, no edition of that movie is written, and the messages say why.
+- A FamilyCut Edition made in FamilyCut may have scenes cut out. ProfMute skips that movie and says so; with "Skip
+  movies that already have a FamilyCut Edition" unticked, it asks you first.
+- It needs an NVIDIA graphics card, and takes a few minutes a movie. With a Plex server set, it reads the movie's cast
+  list, which helps it tell who is talking about whom.
+
 ### Options
 
 The options for each run are on the right of the list. Everything else is in **Settings...**:
-**Cleaning** (the word list, the models, padding and how words are muted) and **Where files go**
+**Cleaning** (the word list, the models, padding and how words are muted), **What to flag** (for
+[the FamilyCut check](#the-familycut-check)) and **Where files go**
 (the Plex libraries, the output folder and the logs), with **Dark mode** at the bottom.
 
 ![ProfMute's Settings, Cleaning tab: the word list, Whisper model, voice model, padding and how words are muted](docs/profmute-settings.png)
@@ -613,10 +644,10 @@ needed.
 | Whisper large-v3 (faster-whisper) | listens to the movie and finds the swears | 3.1 GB | MIT | first run |
 | Kim MelBand RoFormer | takes the voice out of a muted moment, keeping music and effects | 0.9 GB | MIT | first run with voice removal |
 | viperx BS RoFormer | second choice for voice removal | 0.6 GB | none stated | only if you choose it |
-| Gemma 4 12B | reads the sentence and chooses the clean word | 7.0 GB | Apache 2.0 | first "Speak a clean word" run |
+| Gemma 4 12B | reads the sentence and chooses the clean word; reads the dialogue for the FamilyCut check | 7.0 GB | Apache 2.0 | first "Speak a clean word" or FamilyCut check run |
 | dots.tts.edit | says the clean word in the actor's voice, inside their sentence | 5.2 GB | Apache 2.0 | first "Speak a clean word" run |
 | wav2vec2 large 960h | finds exactly where each word starts and ends, for a clean cut | 1.2 GB | MIT | first "Speak a clean word" run |
-| llama.cpp (an engine, not a model) | runs Gemma on the graphics card | 0.6 GB | MIT | first "Speak a clean word" run |
+| llama.cpp (an engine, not a model) | runs Gemma on the graphics card | 0.6 GB | MIT | with Gemma |
 
 The Whisper models are in `%USERPROFILE%\.cache\huggingface`, the voice models in the
 `voice-models` folder and the "Speak a clean word" models in the `speak-models` folder, both next to
@@ -684,6 +715,7 @@ the `voice-models` folder the first time it is used. The first line of the file 
   for where); only an episode with no show folder to go in, or a run writing everything into one
   output folder, gets `<episode>.clean.mkv`. ProfMute Editions made before 1.6.0 are named
   `<movie>.clean.mkv`; "Skip movies that already have a ProfMute Edition" knows every name and place.
+  With [the FamilyCut check](#the-familycut-check) on, the tag is `{edition-FamilyCut}`.
 - `<edition name>.en.srt`: the subtitles with the words deleted (or, with **Speak a clean word**, the
   spoken word in their place). The lines and their timing are the original file's (after SubSync, if
   it put them in step), shifted only when the whole file runs early or late. Media players and Plex
@@ -698,8 +730,8 @@ the `voice-models` folder the first time it is used. The first line of the file 
   left out.
   Subtitle tracks in other languages are copied as they are.
 - `<movie>.profmute.txt`, next to the ProfMute Edition unless you chose the log folder: every muted
-  spot with its time and length, how conflicts were settled, anything `UNRESOLVED`, and the
-  settings used.
+  spot with its time and length, how conflicts were settled, anything `UNRESOLVED`, the lines the
+  FamilyCut check `FLAGGED` and what became of each, and the settings used.
 
 Every option in the window explains itself when the mouse rests on it.
 
@@ -716,7 +748,9 @@ To listen now and answer later, as the three rounds do: run once with `--review-
 (it listens, saves the questions and writes nothing), add your answers to that file, then run the
 same command with `--from-review answers.json` instead to write the ProfMute Edition. Add
 `--keep-analysis kept.json` to keep what was heard with the edition: run again with the same file
-(and settings), it writes the edition without listening again.
+(and settings), it writes the edition without listening again. `--dialogue-check` does
+[the FamilyCut check](#the-familycut-check): the flagged lines are listed in the log (muting them is done in the
+window's transcript).
 
 ## What it connects to
 
