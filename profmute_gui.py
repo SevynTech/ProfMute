@@ -924,7 +924,8 @@ class Transcript:
     def tell(self):
         muted = sum(self.muted(i) for i in range(len(self.words)))
         chosen = sum(g[3] is not None for g in self.says) + len(self.instead)
-        self.summary.set(f"{muted} word(s) muted   ·   you: {len(self.picked)} muted, {len(self.kept)} kept"
+        yours = sum(i in self.picked or (self.line_muted(i) and i not in self.listed) for i in range(len(self.words)))
+        self.summary.set(f"{muted} word(s) muted   ·   you: {yours} muted, {len(self.kept)} kept"
                          + (f", {chosen} word(s) chosen" if self.says or self.speaking else ""))
         if self.flags:
             gone = sum(f["muted"] for f in self.flags)
