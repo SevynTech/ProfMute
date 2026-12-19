@@ -2216,7 +2216,7 @@ def transcript_lines(words):
     """Whisper's words grouped into lines to read: a new line after a pause, after a sentence of six words or
     more, or after sixteen words. -> [[word index, ...], ...]"""
     lines, line = [], []
-    for i, (s, e, text) in enumerate(words):
+    for i, (s, e, text, *_) in enumerate(words):
         if line and (s - words[line[-1]][1] > 1.0 or len(line) >= 16 or
                      (len(line) >= 6 and words[line[-1]][2].rstrip('"\')').endswith((".", "?", "!")))):
             lines.append(line)
@@ -2285,6 +2285,7 @@ def check_dialogue(src, state):
         raise RuntimeError("it needs an NVIDIA graphics card")
     torch.cuda.empty_cache()
     import dialogue, plexscan, speak
+    speak.PM = sys.modules[__name__]          # (it downloads with this module's progress)
     words = state["words"]
     lines = [(words[l[0]][0], words[l[-1]][1], " ".join(words[i][2] for i in l)) for l in transcript_lines(words)]
     cues = [(s, e, flat(text)) for s, e, text in state["cues"]] if state["usable"] else []
