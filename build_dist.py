@@ -49,6 +49,8 @@ def subsync_setup():
         m = re.match(r"SubSync-Setup-([\d.]+)\.exe$", p.name)
         if m:
             found.append((tuple(int(x) for x in m.group(1).split(".")), p))
+    if profmute.__version__.count(".") < 3:            # test builds (four numbers, 1.0.2.1) only go into test builds
+        found = [f for f in found if len(f[0]) < 4]
     if not found:
         sys.exit(f"No SubSync installer in {SUBSYNC_DIST}: build SubSync first (uv run python build_dist.py in its "
                  "folder).")
