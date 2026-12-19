@@ -68,7 +68,7 @@ LATER_TIP = ("For several movies. On: they run in three rounds, so it can run wh
 UNRESOLVED_TIP = ("An unresolved word is one the subtitles have but Whisper never heard, even after "
                   "listening to that line again. ProfMute knows which subtitle line it is in, but not exactly when it is said.\n\n"
                   "On: ProfMute plays a sound and shows you each one. You can play the line, then mute the whole "
-                  "line, mute only its best guess at the spot, or leave it. With several movies, this pauses the run.\n"
+                  "line, mute only its best guess at the spot, or only clean the subtitles. With several movies, this pauses the run.\n"
                   "Off: nothing is muted. The lines are listed in the log under UNRESOLVED for you to check by ear.")
 OWN_FOLDER_TIP = ("On: the ProfMute Editions keep the folders they were in, below the Plex library or the folder you "
                   "added, so a library stays a library:\n\n"
@@ -260,9 +260,10 @@ BUTTON_TIPS = {
             "but the other words of the line go silent too.",
     "spot": "Silence only ProfMute's best guess at where the word is, worked out from the words around it "
             "that Whisper did hear. Cuts much less, but can miss the word. Use 'Play the spot' first.",
-    "leave_unresolved": "Mute nothing for this line: the sound stays as it is. The word is still taken out of the "
-                        "clean subtitles, and the line stays listed under UNRESOLVED in the log.",
-    "leave_rest": "Stop asking for this movie. This line and the remaining unresolved ones are left as they are.",
+    "leave_unresolved": "The sound stays as it is, and the word is taken out of the clean subtitles. Good for a word "
+                        "you can hardly hear. Nothing is muted, and the line stays listed under UNRESOLVED in the log.",
+    "leave_rest": "Stop asking for this movie. The sound of this line and of the remaining unresolved ones stays as it "
+                  "is; the words are still taken out of the clean subtitles.",
     "back": "Go back to the question before and answer it again. Nothing is decided until the last question is "
             "answered, so any answer can still be changed.",
 }
@@ -2993,15 +2994,15 @@ class App(ttk.Frame):
         if unresolved:
             headline = f"“{info['word']}” somewhere near {info['time'][:8]}"
             explanation = ("The subtitles have this word, but Whisper did not hear it, so nothing is muted yet. "
-                           "Whatever you choose, it is taken out of the clean subtitles.")
+                           "It is taken out of the clean subtitles in any case: choose what to do with the sound.")
             facts = [("Movie", movie),
                      ("Subtitle line", f"{info['line']}   ({info['line_seconds']:.1f} seconds)"),
                      ("Whisper heard", info["heard"] or "(nothing there)"),
                      ("Best guess", f"{info['spot']}   ({info['spot_seconds']:.1f} seconds)")]
             plays = [("play_line", "▶  Play the line", "clip"), ("play_spot", "▶  Play the spot", "clip_spot")]
             choices = [("line", "Mute the whole line", "line"), ("spot", "Mute the estimated spot", "spot"),
-                       ("leave_unresolved", "Leave it", "leave")]
-            rest = ("leave_rest", "Leave this one and all the rest in this movie")
+                       ("leave_unresolved", "Only clean the subtitles", "leave")]
+            rest = ("leave_rest", "Only clean the subtitles, here and for the rest of this movie")
         else:
             headline = f"“{info['word']}” at {info['time'][:8]}"
             explanation = "Whisper heard this word, but the subtitles do not have it."
@@ -3014,7 +3015,8 @@ class App(ttk.Frame):
             choices = [("mute", "Mute it", "mute"), ("leave", "Leave it", "leave")]
             rest = ("auto", "Decide the rest of this movie automatically")
         if info.get("previous"):   # back at a question answered before
-            facts.append(("You answered", ANSWER_WORDS.get(info["previous"], info["previous"])))
+            facts.append(("You answered", "Only clean the subtitles" if unresolved and info["previous"] == "leave" else
+                          ANSWER_WORDS.get(info["previous"], info["previous"])))
 
         def button(parent, tip, text, command, enabled=True):
             b = ttk.Button(parent, text=text, command=command, state="normal" if enabled else "disabled")
@@ -3066,8 +3068,8 @@ class App(ttk.Frame):
         if reply == "back":
             self.write("    Back to the question before\n")
         elif info.get("kind") == "unresolved":
-            said = {"line": "whole line muted", "spot": "estimated spot muted", "leave": "left in",
-                    "auto": "left in, and so are the rest"}[reply]
+            said = {"line": "whole line muted", "spot": "estimated spot muted", "leave": "only the subtitles cleaned",
+                    "auto": "only the subtitles cleaned, and so for the rest"}[reply]
             self.write(f"    Unresolved {info['n']}/{info['of']} at {info['time']} \"{info['word']}\": {said}\n")
         else:
             said = {"mute": "muted", "leave": "left in", "auto": "three listens decide this one and the rest"}[reply]

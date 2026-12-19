@@ -521,7 +521,8 @@ by ear.
 Tick "Let me hear and decide unresolved words" and ProfMute asks you about each of those instead.
 It knows which subtitle line the word is in, but not exactly when it is said, so it offers three
 choices after you have played the line: mute the whole line, mute only its best guess at the spot
-(worked out from the words around it that Whisper did hear, and playable first), or leave it. Whichever you
+(worked out from the words around it that Whisper did hear, and playable first), or **Only clean the
+subtitles**, which leaves the sound alone (good for a word you can hardly hear). Whichever you
 choose, and also when you are not asked, the word is taken out of the clean subtitles, so a swear
 nobody can really hear is not shown on screen either ("What the hell?" becomes "What the?").
 

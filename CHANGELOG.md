@@ -14,6 +14,8 @@
 - **An accurate subtitle file matters a lot for this check.** By hearing alone it misses far more (in one test movie 24
   of 63 lines, against 4 with the subtitles). Before it starts, ProfMute tells you which movies have no English
   subtitles, and you can add them, leave those movies out, or check them anyway.
+- **Only clean the subtitles**: the new name of "Leave it" in the question about a word the subtitles have but ProfMute
+  did not hear. It does what it always did: the sound stays as it is, and the word is taken out of the clean subtitles.
 - A movie ProfMute has listened to before is checked without listening to it again.
 
 ## 2.0.2 - 2026-12-15

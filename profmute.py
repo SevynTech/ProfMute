@@ -1696,7 +1696,7 @@ def ask_user(info):
             print(f"    Whisper heard: {info['heard'] or '(nothing)'}")
             print(f"    Best guess at the spot: {info['spot']}  ({info['spot_seconds']:.1f} s)")
             keys, question = {"w": "line", "s": "spot", "l": "leave", "r": "auto"}, \
-                "    mute the [w]hole line, only the estimated [s]pot, [l]eave it, or leave this and the [r]est"
+                "    mute the [w]hole line, only the estimated [s]pot, on[l]y clean the subtitles, or only that for the [r]est too"
         else:
             print(f"\nCONFLICT {info['n']} of {info['of']} at {info['time']}: Whisper heard \"{info['word']}\", "
                   f"the subtitles do not have it.")
