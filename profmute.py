@@ -1419,6 +1419,10 @@ def clean_cue(text, spoken=None, keep=(), delete=()):
             elif said[:1].isupper():
                 clean = clean[:1].upper() + clean[1:]
             body, trail = opening + clean + closing, SPLIT_TAGS.match(pieces[i + n - 1][1]).group(3)
+            before = re.fullmatch(r"(\W*)(an?)", kept[-1][2], re.I) if kept and kept[-1][4] == i - 1 and not opening else None
+            if before:                                    # "an asshole" -> "a jerk", "a fucking" -> "an ugly"
+                a = before.group(2)[0]
+                kept[-1][2] = before.group(1) + a + (("N" if a == "A" and said[:2].isupper() else "n") if clean[:1].lower() in "aeiou" else "")
         if i not in drop:
             if capitalize and body[:1].islower():
                 body = body[:1].upper() + body[1:]

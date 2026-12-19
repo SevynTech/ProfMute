@@ -108,7 +108,8 @@ EXAMPLES = [
 ]
 # when the model's answer cannot be used twice over: a plain word by the swear's stem
 DEFAULTS = [("sonofabitch", "son of a gun"), ("sonsofbitch", "jerks"), ("jesuschrist", "jeez"), ("jackass", "jerk"),
-            ("dumbass", "idiot"), ("badass", "tough"), ("pussy", "wimp"), ("pussies", "wimp"), ("cunt", "jerk"), ("hell", "heck"),
+            ("dumbass", "idiot"), ("badass", "tough"), ("pussy", "wimp"), ("pussies", "wimp"), ("cunt", "jerk"), ("twat", "jerk"), ("wanker", "jerk"),
+            ("hell", "heck"),
             ("motherfuck", "jerk"), ("fucking", "freaking"), ("fucked", "messed"), ("fucker", "jerk"), ("fuck", "heck"),
             ("shitting", "messing"), ("shithole", "dump"), ("shit", "crap"), ("asshole", "jerk"), ("ass", "butt"),
             ("bitch", "jerk"), ("goddam", "darn"), ("damn", "darn"), ("dick", "jerk"), ("piss", "pee"), ("cock", "jerk"),
@@ -396,15 +397,42 @@ class Chooser:
 
 def extract(line, rewritten):
     """The replacements, in order: what stands where each [swear] was, the rest of the line unchanged (compared by
-    letters and digits). None when the model changed anything else."""
-    pieces = re.split(r"\[[^\]]+\]", line)
+    letters and digits), in whole words. None when the model changed anything else. Swears right next to each other
+    ("you [fucking] [asshole]") share what stands there: a word each, the last one the rest."""
+    norm = lambda s: "".join(ch.lower() for ch in s if ch.isalnum())
+    pieces = [norm(p) for p in re.split(r"\[[^\]]+\]", line)]
     keep = [(i, ch.lower()) for i, ch in enumerate(rewritten) if ch.isalnum()]
     flat = "".join(c for _, c in keep)
-    norm = lambda s: "".join(ch.lower() for ch in s if ch.isalnum())
-    m = re.match("^" + "(.+?)".join(re.escape(norm(p)) for p in pieces) + "$", flat)
+    fixed, together = [pieces[0]], []              # the text between the swears; how many swears stand in each gap
+    for n, p in enumerate(pieces[1:], 1):
+        if together and not fixed[-1]:
+            together[-1] += 1
+            fixed[-1] = p
+        else:
+            together.append(1)
+            fixed.append(p)
+    m = re.match("^" + "(.+?)".join(re.escape(p) for p in fixed) + "$", flat)
     if not m or not m.lastindex:
         return None
-    return [rewritten[keep[m.start(g)][0]:keep[m.end(g) - 1][0] + 1] for g in range(1, m.lastindex + 1)]
+    out = []
+    for g, count in enumerate(together, 1):
+        a, b = keep[m.start(g)][0], keep[m.end(g) - 1][0] + 1
+        if rewritten[a - 1:a].isalnum() or rewritten[b:b + 1].isalnum():
+            return None                            # part of a word: the line was not split right
+        if count == 1:
+            out.append(rewritten[a:b])
+            continue
+        parts = [p for p in (re.sub(r"^[\W_]+|[\W_]+$", "", p) for p in re.split(r"[.!?,;:\u2026]+", rewritten[a:b])) if p]
+        if len(parts) == count:                    # "[motherfucker]! [Fuck]!" -> "son of a gun! Dang!"
+            out += parts
+            continue
+        starts = [w.start() for w in re.finditer(r"[^\W_](?:[\w'-]*[^\W_])?", rewritten[a:b])]
+        if len(starts) < count:
+            return None
+        for k in range(count):
+            end = starts[k + 1] if k < count - 1 else b - a
+            out.append(re.sub(r"[\W_]+$", "", rewritten[a + starts[k]:a + end]))
+    return out
 
 
 def choose_words(sentences, pm, fixed=()):
@@ -475,6 +503,13 @@ def usable(picks, swears, pm):
     return True
 
 
+def plain_words(line, swears, unknown="heck"):
+    """A plain clean word for each [bracketed] swear of a line (default_word), and "screw" for "[fuck] you"."""
+    after = re.split(r"\[[^\]]+\]", line)[1:]
+    return ["screw" if letters(sw) == "fuck" and re.match(r"\s+(you|your|yourself|yourselves|it|him|her|them|this|that)\b", a, re.I)
+            else default_word(sw, unknown) for sw, a in zip(swears, after)]
+
+
 def choose_line(gemma, line, swears, pm):
     """Gemma's clean words for the [bracketed] swears of one line (asked twice if need be), else plain ones.
     -> ([clean word per swear], chosen by)"""
@@ -483,7 +518,7 @@ def choose_line(gemma, line, swears, pm):
         got = extract(line, gemma.rewrite(line, "\n(Rewrite the whole line; replace only the bracketed "
                                                 "words, with clean words only.)"))
     if not usable(got, swears, pm):
-        return [default_word(sw) for sw in swears], "a plain default"
+        return plain_words(line, swears), "a plain default"
     return got, "Gemma"
 
 
@@ -524,10 +559,10 @@ def choose_for_lines(lines, pm, gemma=True):
             print()
         except Exception as e:     # the plain words below, then
             print(f"\n    Gemma could not choose the subtitles' words ({first_line(e)}); plain ones are used.")
-    for (_, swears), (picks, by) in zip(lines, out):
-        for j, p in enumerate(picks):
-            if p is None:
-                picks[j], by[j] = default_word(swears[j], None), "a plain default"
+    for (line, swears), (picks, by) in zip(lines, out):
+        for j, p in enumerate(plain_words(line, swears, None)):
+            if picks[j] is None:
+                picks[j], by[j] = p, "a plain default"
     return out
 
 
