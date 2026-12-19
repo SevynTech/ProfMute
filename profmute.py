@@ -2063,7 +2063,7 @@ def finish_analysis(a, src, settings, out, fresh):
     else:
         return
     state["written"] = {"out": str(out), "when": time.strftime("%Y-%m-%d %H:%M"),
-                        "size": os.path.getsize(out)}
+                        "size": os.path.getsize(out) if os.path.exists(out) else None}
     save_review(a.keep_analysis, state)
     shutil.rmtree(review_clips(a.keep_analysis), ignore_errors=True)
     if a.from_review and os.path.normcase(os.path.abspath(a.from_review)) != \
@@ -2481,7 +2481,7 @@ def main():
     picked_lines, picks, fresh = [], {}, None
     if a.from_review:
         state, model = load_review(a.from_review, src), None
-        if a.dialogue_check and not dialogue_checked(state):
+        if a.dialogue_check and not state.get("dialogue"):
             sys.exit("The FamilyCut check has not been done for this movie, so no FamilyCut Edition is made of it.")
         hits, conflict_lines, decided = review_mutes(state)
         picks = state.get("picks") or {}
@@ -2594,6 +2594,8 @@ def main():
         print(f"    UNRESOLVED {line}")
     for line in flagged_lines:
         print(f"    FLAGGED    {line}")
+    if a.dialogue_check and not merged and not a.dry:
+        print("Nothing is muted, so no FamilyCut Edition is written: it would be the same as the movie.")
     if a.dry or not merged:
         if a.from_review and not a.dry and not a.keep_review and not a.keep_analysis:
             drop_review(a.from_review)

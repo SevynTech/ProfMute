@@ -187,6 +187,23 @@ TIPS = {
                  "movie into its own folder there, an episode into its show's folder and season folder. FamilyCut "
                  "uses the same libraries. Remembered when ProfMute is closed.",
 }
+NAME_WHY = ("With this on, the result is called a FamilyCut Edition instead of a ProfMute Edition, because talk about sex "
+            "was checked too, not only the swearing. The pictures are not checked.")
+CHECK_TIP = ("For a movie you know has no scenes to cut, but that may have talk about sex or sexual orientation.\n\n"
+             "On: after ProfMute has listened to the movie, a local AI (Gemma 4, the one FamilyCut uses) reads what was "
+             "heard, and the subtitles when there are any, and points out those lines. They are only pointed out, not "
+             "muted: the transcript opens with them highlighted, and you mute a line, mute single words, or leave it in.\n\n"
+             "Which talk it looks for is set in Settings... > What to flag. A movie ProfMute has already listened to is "
+             "checked without listening again. It takes a few minutes a movie, needs an NVIDIA graphics card, and "
+             "downloads about 7 GB the first time (nothing, if FamilyCut or \"Speak a clean word\" has it already).\n\n"
+             "To have the pictures checked and scenes cut out, use FamilyCut.")
+CHECK_KINDS = (("orientation_talk", "Dialogue about a same-sex relationship or sexual orientation",     # (FamilyCut's
+                "Someone talking about their husband or wife, boyfriend or girlfriend of the same sex, about being gay, "  # words)
+                "lesbian or bisexual, or coming out, and slurs."),
+               ("sexual_talk", "Sexual talk, whoever it is about",
+                "Lines that describe sex, say or hint that people slept together (in plain words or slang), ask for "
+                "or boast about it, or make a sexual joke or innuendo. Love, dating, marriage and swearing that is "
+                "not about sex are not flagged."))
 FADE_TIP = ("On: the sound fades out over a few hundredths of a second just before each muted word and fades "
             "back in just after it, so the mute starts and ends smoothly instead of with a click. The word itself "
             "stays fully silent.\n\nOff: the sound switches off and on instantly.")
@@ -226,7 +243,9 @@ SEPARATE_TIP = ("On: instead of silencing a word, an AI voice model takes only t
 PREVIEW_TIP = ("A trial run. ProfMute does all the listening and writes the log, so you can see what it would "
                "mute, but it writes no video and no subtitle file, and it never stops to ask you anything.")
 SKIP_TIP = ("On: a movie that already has a ProfMute Edition is left alone, so a run that was interrupted can "
-            "simply be started again.\nOff: every movie is done again and its ProfMute Edition replaced.")
+            "simply be started again.\nOff: every movie is done again and its ProfMute Edition replaced.\n\n"
+            "With the FamilyCut check on, this is about FamilyCut Editions. One that FamilyCut made is never replaced "
+            "without asking you: it may have scenes cut out.")
 BUTTON_TIPS = {
     "play": "Hear the few seconds around the word, as they are in the original movie.",
     "mute": "Silence this word in the ProfMute Edition, at the place Whisper heard it.",
@@ -408,8 +427,8 @@ def read_waiting():
 def remember_waiting(jobs):
     """The PC is shut down with these movies waiting for you (answers, transcripts): reminded at the next start."""
     old = (read_waiting() or {}).get("movies", [])
-    new = [{"movie": j["movie"], "srt": j.get("srt") or "", "root": j.get("root") or "", "title": j["title"]}
-           for j in jobs]
+    new = [{"movie": j["movie"], "srt": j.get("srt") or "", "root": j.get("root") or "", "title": j["title"],
+            **({"check": True} if j.get("check") else {})} for j in jobs]
     keys = {os.path.normcase(m["movie"]) for m in new}
     movies = [m for m in old if os.path.normcase(m["movie"]) not in keys] + new
     try:
@@ -441,7 +460,8 @@ LOG_NOTES = {"pass 2": "found when the line was listened to again",
              "subtitle hint": "the subtitles have the word here",
              "also front left/right": "also muted in the front left and right speakers",
              "conflict: you chose to mute": "heard, not in the subtitles: you chose to mute it",
-             "you picked it in the transcript": "you picked it in the transcript"}
+             "you picked it in the transcript": "you picked it in the transcript",
+             profmute.LINE: "you muted the whole line in the transcript"}
 
 
 def seconds(h, m, sec):
@@ -461,7 +481,7 @@ def read_log(path):
                 section = None
             continue
         head = line.split(" - ")[0]
-        if head in ("CONFLICTS", "UNRESOLVED", "TRANSCRIPT", "SPOKEN"):
+        if head in ("CONFLICTS", "UNRESOLVED", "TRANSCRIPT", "SPOKEN", "FLAGGED"):
             section = head
             continue
         m = STAMP.match(line)
@@ -501,6 +521,15 @@ def read_log(path):
                 why += "; " + result[result.index("(") + 1:].rstrip(")")
             rows.append({"t": t, "length": 0.8, "words": words, "result": "Muted" if muted else "Left in",
                          "why": why, "mine": mine})
+        elif section == "FLAGGED":                 # the FamilyCut check's lines, and what became of each
+            words, _, result = rest.rpartition("  ->  ")
+            what, _, reason = result.partition(" (")
+            near = next((r for r in rows if r["result"] == "Muted" and r["t"] - 0.3 <= t <= r["t"] + r["length"]), None)
+            if what == "muted" and near:
+                near["why"] += "; flagged: " + reason.rstrip(")")
+            else:
+                rows.append({"t": t, "length": 3.0, "words": words, "result": "Left in", "mine": True,
+                             "why": "flagged: " + reason.rstrip(")") + ("; only part of it is muted" if what == "partly muted" else "")})
         elif section == "SPOKEN":
             what = rest.split("  |  ")[0].strip()
             spoken[round(t, 1)] = what
@@ -605,6 +634,16 @@ class Transcript:
                 self.instead[covered] = m[3]
         self.speaking = bool(app.speak.get() and app.separate.get())
         self.lines = transcript_lines(self.words)
+        # the FamilyCut check's lines: pointed out, muted only when you say so
+        before = {round(x[0], 2): x for x in picks.get("lines", [])}
+        self.flags = [dict(f, muted=round(f["start"], 2) in before) for f in profmute.dialogue_flags(data, app.check_kinds())]
+        shown = {round(f["start"], 2) for f in self.flags}
+        self.other_lines = [x for at, x in before.items() if at not in shown]     # (muted, of a kind not looked for now)
+        self.flag_of = {i: n for n, f in enumerate(self.flags) if f["words"]
+                        for i in range(f["words"][0], f["words"][1] + 1)}
+        self.seen_flags = set(range(len(self.flags))) if data.get("transcript_done") else set()
+        self.flag = -1
+        self.name = f"{app.edition_of(data)} Edition"
         self.first = {line[0] for line in self.lines}
         self.found, self.current, self.word_win = [], -1, None
 
@@ -618,12 +657,17 @@ class Transcript:
         box.pack(fill="both", expand=True)
         ttk.Label(box, text=job["title"], style="Big.TLabel").pack(anchor="w")
         ttk.Label(box, style="Hint.TLabel", wraplength=1000, justify="left", text=(
-            "The dialogue as the ProfMute Edition will have it: muted words show as f*****, so a swear you can read "
+            f"The dialogue as the {self.name} will have it: muted words show as f*****, so a swear you can read "
             "plainly here was missed. Click a word to mute it, or click a muted word to keep it in this movie. "
             "For several words, drag across them and press Mute selected. Click a time to hear that line." +
             (" Purple words will be said in place of the words heard: right-click one to choose another word, or "
              "to just mute it. Right-click any other word, or words you dragged across, to say something else "
-             "in their place." if self.speaking else ""))).pack(anchor="w", pady=(2, 8))
+             "in their place." if self.speaking else "") +
+            (f"\nThe FamilyCut check points out {len(self.flags)} line(s), highlighted. They are not muted: decide each "
+             "one below. A line left as it is stays in." if self.flags else
+             "\nThe FamilyCut check found no talk about sex." if data.get("dialogue") else ""))).pack(anchor="w", pady=(2, 8))
+        if self.flags:
+            self.flag_bar(box)
 
         find = ttk.Frame(box)
         find.pack(fill="x", pady=(0, 6))
@@ -662,7 +706,10 @@ class Transcript:
         text.tag_configure("spoken", foreground=pick("#c084fc", "#7e22ce"))
         text.tag_configure("found", background=pick("#5b4a12", "#fde68a"))
         text.tag_configure("current", background=pick("#a16207", "#facc15"))
-        text.tag_raise("current")
+        text.tag_configure("flagged", background=pick("#4a2338", "#fbcfe8"))
+        text.tag_configure("flagnow", background=pick("#86305c", "#f472b6"))
+        for tag in ("flagnow", "found", "current"):
+            text.tag_raise(tag)
         text.tag_bind("time", "<Enter>", lambda e: text.configure(cursor="hand2"))
         text.tag_bind("time", "<Leave>", lambda e: text.configure(cursor="arrow"))
         text.bind("<ButtonRelease-1>", self.clicked)
@@ -674,8 +721,10 @@ class Transcript:
         legend.pack(fill="x")
         for label, tag in (("muted by the word list or your answers", "listed"), ("muted by you", "picked"),
                            ("kept by you", "kept")) + ((("said instead (right-click to change)", "spoken"),)
-                                                       if self.says or self.speaking else ()):
-            sample = tk.Label(legend, text="■ " + label, foreground=text.tag_cget(tag, "foreground"),
+                                                       if self.says or self.speaking else ()) + (
+                               (("flagged by the FamilyCut check", "flagged"),) if self.flags else ()):
+            sample = tk.Label(legend, text="■ " + label, foreground=pick("#d0619a", "#be185d") if tag == "flagged" else
+                              text.tag_cget(tag, "foreground"),
                               background=DARK["bg"] if dark else app.light_bg)
             sample.pack(side="left", padx=(0, 14))
         actions = ttk.Frame(bottom)
@@ -690,10 +739,96 @@ class Transcript:
         app.title_bar(win)
         self.render()
         entry.focus_set()
+        if self.flags:
+            win.after_idle(lambda: self.step_flag(1))
+
+    # ---- the lines the FamilyCut check flagged
+    def flag_bar(self, box):
+        """Going through the flagged lines, and what to do with each."""
+        bar = ttk.Frame(box)
+        bar.pack(fill="x", pady=(0, 8))
+        row = fs.Flow(bar)
+        row.pack(fill="x")
+        row.add(ttk.Label(row, text="Flagged lines"), 0)
+        row.add(ttk.Button(row, text="Previous", command=lambda: self.step_flag(-1)))
+        row.add(ttk.Button(row, text="Next", command=lambda: self.step_flag(1)))
+        hear = row.add(ttk.Button(row, text="Hear it", command=self.hear_flag))
+        self.flag_btn = row.add(ttk.Button(row, text="Mute this line", command=self.toggle_flag, width=18))
+        Tooltip(hear, "The line as it is in the movie.")
+        Tooltip(self.flag_btn, "Silence the whole line in the sound and take it out of the clean subtitles; press it again "
+                               "to undo. For only a word or two of it, click those words in the transcript instead.")
+        self.flag_count = tk.StringVar()
+        row.add(ttk.Label(row, textvariable=self.flag_count))
+        self.flag_why = ttk.Label(bar, style="Hint.TLabel", wraplength=1000, justify="left")
+        self.flag_why.pack(anchor="w", pady=(4, 0))
+
+    def step_flag(self, direction):
+        self.show_flag((self.flag + direction) % len(self.flags) if self.flag >= 0 else 0)
+
+    def show_flag(self, n):
+        t, f = self.text, self.flags[n]
+        self.flag = n
+        self.seen_flags.add(n)
+        t.tag_remove("flagnow", "1.0", "end")
+        where = self.flag_ranges(n)
+        for a, b in where:
+            t.tag_add("flagnow", a, b)
+        if where:
+            t.see(where[-1][1])
+            t.see(where[0][0])
+        by = ("heard, and in the subtitles" if len(f["by"]) > 1 else "heard" if f["by"] == ["heard"] else
+              "in the subtitles; ProfMute heard it differently" if f["words"] else "in the subtitles; ProfMute did not hear it")
+        self.flag_why.configure(text=f"{profmute.stamp(f['start'])[:8]}   {profmute.flag_words(f)}   ({by})")
+        self.tell()
+
+    def flag_ranges(self, n):
+        """Where flagged line n is in the text."""
+        t, f = self.text, self.flags[n]
+        if not f["words"]:
+            return [t.tag_ranges(f"u{n}")] if t.tag_ranges(f"u{n}") else []
+        return [(t.tag_ranges(f"s{i}")[0] if i != f["words"][0] and i not in self.first else t.tag_ranges(f"w{i}")[0],
+                 t.tag_ranges(f"w{i}")[1]) for i in range(f["words"][0], f["words"][1] + 1)]
+
+    def toggle_flag(self):
+        if self.flag < 0:
+            return
+        f = self.flags[self.flag]
+        f["muted"] = not f["muted"]
+        if f["muted"] and f["words"]:            # (the whole line: no word of it is kept)
+            self.kept.difference_update(range(f["words"][0], f["words"][1] + 1))
+        self.redraw_flag(self.flag)
+        self.show_flag(self.flag)
+
+    def redraw_flag(self, n):
+        f, t = self.flags[n], self.text
+        if f["words"]:
+            for i in range(f["words"][0], f["words"][1] + 1):
+                self.redraw(i)
+            return
+        t.configure(state="normal")
+        start, end = t.tag_ranges(f"u{n}")
+        t.delete(start, end)
+        t.insert(start, *self.unheard(n))
+        t.configure(state="disabled")
+
+    def unheard(self, n):
+        """A flagged subtitle line where ProfMute heard nothing: shown as a line of its own -> (text, tags)."""
+        f = self.flags[n]
+        text = " ".join(mask(w) if f["muted"] else w for w in f["text"].split())
+        return f"[only in the subtitles]  {text}", (f"u{n}", "flagged") + (("picked",) if f["muted"] else ())
+
+    def hear_flag(self):
+        if self.flag >= 0:
+            f = self.flags[self.flag]
+            self.play_span(f["start"] - 0.4, f["end"] + 0.4)
+
+    def line_muted(self, i):
+        """Word i is in a flagged line you muted whole."""
+        return i in self.flag_of and self.flags[self.flag_of[i]]["muted"]
 
     # ---- what each word shows
     def muted(self, i):
-        return (i in self.listed and i not in self.kept) or i in self.picked
+        return self.line_muted(i) or (i in self.listed and i not in self.kept) or i in self.picked
 
     def spoken(self, g):
         """A swear will be said instead only while all its words are still muted as the list or your answers had it."""
@@ -704,6 +839,8 @@ class Transcript:
         return next((k for k in self.instead if i in k), None)
 
     def look(self, i):
+        if self.line_muted(i):
+            return mask(self.words[i][2]), "picked"
         tag = "picked" if i in self.picked else "kept" if i in self.kept else "listed" if i in self.listed else None
         word = self.words[i][2]
         shown = mask(word) if self.muted(i) else word
@@ -728,17 +865,37 @@ class Transcript:
         t = self.text
         t.configure(state="normal")
         t.delete("1.0", "end")
+        unheard = [n for n, f in enumerate(self.flags) if not f["words"]]       # (by time, between the lines heard)
+
+        def put_unheard(until):
+            while unheard and self.flags[unheard[0]]["start"] < until:
+                n = unheard.pop(0)
+                f = self.flags[n]
+                t.insert("end", profmute.stamp(f["start"])[:8], ("time", f"utime{n}"))
+                t.tag_bind(f"utime{n}", "<Button-1>", lambda e, f=f: self.play_span(f["start"] - 0.4, f["end"] + 0.4))
+                t.insert("end", " ")
+                t.insert("end", *self.unheard(n))
+                t.insert("end", "\n")
         for n, line in enumerate(self.lines):
+            put_unheard(self.words[line[0]][0])
             t.insert("end", profmute.stamp(self.words[line[0]][0])[:8], ("time", f"line{n}"))
             t.tag_bind(f"line{n}", "<Button-1>", lambda e, n=n: self.play(n))
             t.insert("end", " ")
             for i in line:
                 shown, tag = self.look(i)
-                t.insert("end", self.gap(i, shown), (f"s{i}",))
-                t.insert("end", shown, (f"w{i}",) + ((tag,) if tag else ()))
+                t.insert("end", self.gap(i, shown), (f"s{i}",) + self.flag_tags(i, gap=True))
+                t.insert("end", shown, (f"w{i}",) + self.flag_tags(i) + ((tag,) if tag else ()))
             t.insert("end", "\n")
+        put_unheard(float("inf"))
         t.configure(state="disabled")
         self.tell()
+
+    def flag_tags(self, i, gap=False):
+        """The highlight of a word in a flagged line (gap: of the space before it)."""
+        n = self.flag_of.get(i)
+        if n is None or gap and (i == self.flags[n]["words"][0] or i in self.first):
+            return ()
+        return ("flagged", "flagnow") if n == self.flag else ("flagged",)
 
     def redraw(self, i):
         t = self.text
@@ -746,10 +903,10 @@ class Transcript:
         t.configure(state="normal")
         start, end = t.tag_ranges(f"w{i}")
         t.delete(start, end)
-        t.insert(start, shown, (f"w{i}",) + ((tag,) if tag else ()))
+        t.insert(start, shown, (f"w{i}",) + self.flag_tags(i) + ((tag,) if tag else ()))
         start, end = t.tag_ranges(f"s{i}")
         t.delete(start, end)
-        t.insert(start, self.gap(i, shown), (f"s{i}",))
+        t.insert(start, self.gap(i, shown), (f"s{i}",) + self.flag_tags(i, gap=True))
         t.configure(state="disabled")
 
     def refresh(self, i):
@@ -762,6 +919,12 @@ class Transcript:
         chosen = sum(g[3] is not None for g in self.says) + len(self.instead)
         self.summary.set(f"{muted} word(s) muted   ·   you: {len(self.picked)} muted, {len(self.kept)} kept"
                          + (f", {chosen} word(s) chosen" if self.says or self.speaking else ""))
+        if self.flags:
+            gone = sum(f["muted"] for f in self.flags)
+            self.flag_count.set((f"{self.flag + 1} of {len(self.flags)}" if self.flag >= 0 else f"{len(self.flags)}")
+                                + f"   ·   {gone} muted, {len(self.flags) - gone} left in")
+            self.flag_btn.configure(text="Don't mute this line" if self.flag >= 0 and self.flags[self.flag]["muted"]
+                                    else "Mute this line")
 
     # ---- changing it
     def word_at(self, index):
@@ -776,9 +939,26 @@ class Transcript:
         i = self.word_at(f"@{event.x},{event.y}")
         if i is not None:
             self.toggle(i)
+        for tag in self.text.tag_names(f"@{event.x},{event.y}"):      # a line only in the subtitles: picked whole
+            if tag.startswith("u") and tag[1:].isdigit():
+                self.show_flag(int(tag[1:]))
 
     def toggle(self, i):
-        """One word: mute it, or keep it if it is muted; again to undo."""
+        """One word: mute it, or keep it if it is muted; again to undo. In a flagged line muted whole: this word is
+        kept, the rest of the line stays muted."""
+        if self.line_muted(i):
+            f = self.flags[self.flag_of[i]]
+            f["muted"] = False
+            line = range(f["words"][0], f["words"][1] + 1)
+            self.picked.update(k for k in line if k not in self.listed and not self.mine(k))
+            if self.mine(i):
+                del self.instead[self.mine(i)]
+            self.picked.discard(i)
+            if i in self.listed:
+                self.kept.add(i)
+            for k in line:
+                self.refresh(k)
+            return self.tell()
         k = self.mine(i)
         if k:                             # a word you chose to say: back to the words as heard
             self.unsay(k)
@@ -803,6 +983,8 @@ class Transcript:
                   and self.text.compare(self.text.tag_ranges(f"w{i}")[1], ">", start)
                   and self.text.compare(self.text.tag_ranges(f"w{i}")[0], "<", end)}
         for i in sorted(chosen):
+            if self.line_muted(i):
+                continue
             if i in self.listed:
                 self.kept.discard(i)
             else:
@@ -830,7 +1012,7 @@ class Transcript:
 
     def right_clicked(self, event):
         i = self.word_at(f"@{event.x},{event.y}")
-        if i is None:
+        if i is None or self.line_muted(i):
             return
         if i in self.say_of and self.spoken(self.says[self.say_of[i]]):
             return self.choose_word(self.says[self.say_of[i]])
@@ -982,7 +1164,12 @@ class Transcript:
         if not winsound:
             return
         line = self.lines[n]
-        start, end = max(0.0, self.words[line[0]][0] - 0.4), self.words[line[-1]][1] + 0.4
+        self.play_span(self.words[line[0]][0] - 0.4, self.words[line[-1]][1] + 0.4)
+
+    def play_span(self, start, end):
+        if not winsound:
+            return
+        start = max(0.0, start)
 
         def work():
             out = os.path.join(tempfile.gettempdir(), "profmute-transcript-line.wav")
@@ -1010,11 +1197,18 @@ class Transcript:
                         + [[self.words[k[0]][0], self.words[k[-1]][1], " ".join(self.words[i][2] for i in k), w]
                            for k, w in sorted(self.instead.items())],
                 "keep": [[self.words[i][0], self.words[i][1], self.words[i][2]] for i in sorted(self.kept)],
-                "say": [[g[4], g[5], g[1], g[3]] for g in self.says if g[3] is not None]}
+                "say": [[g[4], g[5], g[1], g[3]] for g in self.says if g[3] is not None],
+                **({"lines": self.other_lines + [[f["start"], f["end"], f["text"]] for f in self.flags if f["muted"]]}
+                   if self.flags or self.other_lines else {})}
 
     def finish(self):
         if winsound:
             winsound.PlaySound(None, winsound.SND_PURGE)
+        left = [n for n, f in enumerate(self.flags) if n not in self.seen_flags and not f["muted"]]
+        if left and not messagebox.askyesno("ProfMute", f"{len(left)} of the {len(self.flags)} flagged lines have not been "
+                                            "looked at yet. They stay in as they are.\n\nGo on anyway?", icon="warning",
+                                            default="no", parent=self.win):
+            return self.show_flag(left[0])
         self.data["picks"], self.data["transcript_done"] = self.picks(), True
         self.close()
         self.done(self.data)
@@ -1045,9 +1239,10 @@ class ChoicesReview:
             self.cuts = sorted((float(a), float(b)) for a, b in (familycut or {}).get("cuts") or [])
             self.kept, self.can_change, name = None, False, "FamilyCut Edition"
         else:
-            self.edition, self.cuts, name = Path(edition), [], "ProfMute Edition"
+            self.edition, self.cuts = Path(edition), []
             self.kept = review_file(self.movie, self.edition)
             kept = read_review(self.kept) or {}
+            name = f"{app.edition_of(kept)} Edition"
             self.can_change = bool(kept.get("written") and kept.get("words"))
         self.rows, facts = read_log(log)
         for r in self.rows:
@@ -1130,7 +1325,7 @@ class ChoicesReview:
             change.pack(side="right", padx=(6, 0))
         if not self.can_change:
             change.state(["disabled"])
-        Tooltip(change, "Open the transcript as this ProfMute Edition has it: click a word to mute it or to keep it, "
+        Tooltip(change, f"Open the transcript as this {name} has it: click a word to mute it or to keep it, "
                         "or right-click to say another word. Then ProfMute writes the edition again with your "
                         "changes, without listening to the movie again (a few minutes)." if self.can_change else
                 "This ProfMute Edition was made before ProfMute kept what it heard. Make it again once (it listens "
@@ -1277,6 +1472,8 @@ class App(ttk.Frame):
         self.front_check = tk.BooleanVar(value=bool(settings.get("front_check", True)))
         self.separate = tk.BooleanVar(value=bool(settings.get("separate", True)))
         self.speak = tk.BooleanVar(value=bool(settings.get("speak", False)))
+        self.fcheck = tk.BooleanVar(value=bool(settings.get("familycut_check", False)) and not self.fc)
+        self.check_kind = {k: tk.BooleanVar(value=bool((settings.get("flag") or {}).get(k, True))) for k, _, _ in CHECK_KINDS}
         self.have_subsync = profmute.find_subsync() is not None
         self.synced = libraryview.SubSyncRecords()   # the SubSync column: what SubSync last did to the subtitles
         self.subsync = tk.BooleanVar(value=bool(settings.get("subsync", True)) and self.have_subsync)
@@ -1348,6 +1545,15 @@ class App(ttk.Frame):
         Tooltip(self.forget_btn, TIPS["forget"])
 
         ttk.Label(right, text="This run", style="Head.TLabel").pack(anchor="w", pady=(14, 4))
+        self.check_box = ttk.Checkbutton(right, text="FamilyCut check: also find talk about sex", variable=self.fcheck,
+                                         command=self.check_changed)
+        self.check_box.pack(anchor="w")
+        Tooltip(self.check_box, CHECK_TIP)
+        self.inputs.append(self.check_box)
+        self.fixed_for_familycut.append(self.check_box)
+        ttk.Label(right, style="Muted.TLabel", justify="left", wraplength=wide - 60,
+                  text="FamilyCut has checked the dialogue already." if self.fc else NAME_WHY).pack(
+            anchor="w", padx=(22, 0), pady=(0, 8))
         run_options = [
             ("Skip movies that already have a ProfMute Edition", self.skip_done, None, SKIP_TIP),
             ("Ask me about conflicts", self.batch_ask, remember("batch_ask", self.batch_ask), ASK_TIP),
@@ -1364,6 +1570,8 @@ class App(ttk.Frame):
             box = ttk.Checkbutton(right, text=text, variable=var, command=command)
             box.pack(anchor="w", pady=(0, 3))
             Tooltip(box, tip)
+            if var is self.skip_done:
+                self.skip_box = box
             self.inputs.append(box)
             if var in (self.review_transcript, self.dry):
                 self.fixed_for_familycut.append(box)
@@ -1426,6 +1634,7 @@ class App(ttk.Frame):
         self.view.load()
         if self.fc:
             self.enter_familycut()
+        self.name_edition()
         self.selection_changed()
 
     # ------------------------------------------------------------ the Settings window
@@ -1572,6 +1781,56 @@ class App(ttk.Frame):
         Tooltip(self.dark_box, TIPS["dark"])
         ttk.Button(bottom, text="Close", command=self.close_settings).pack(side="right")
 
+        # --- what the FamilyCut check flags: the same choices as in FamilyCut's Settings
+        talk = ttk.Frame(tabs, padding=12)
+        tabs.insert(1, talk, text="  What to flag  ")
+        ttk.Label(talk, text="What the FamilyCut check flags", style="Head.TLabel").pack(anchor="w", pady=(0, 6))
+        ttk.Label(talk, wraplength=620, justify="left", text=(
+            "With \"FamilyCut check\" ticked in the main window, ProfMute also points out the kinds of talk ticked here. A "
+            "flagged line is only a question for you: in the transcript you choose to mute it or to leave it in.")).pack(anchor="w")
+        for key, text, hint in CHECK_KINDS:
+            box = ttk.Checkbutton(talk, variable=self.check_kind[key], text=text, command=self.kinds_changed)
+            box.pack(anchor="w", pady=(14, 0))
+            self.inputs.append(box)
+            self.fixed_for_familycut.append(box)
+            ttk.Label(talk, style="Hint.TLabel", wraplength=600, justify="left", text=hint).pack(anchor="w", padx=(26, 0), pady=(2, 0))
+        ttk.Label(talk, text="Why the result is called a FamilyCut Edition", style="Head.TLabel").pack(anchor="w", pady=(20, 4))
+        ttk.Label(talk, wraplength=620, justify="left", text=(
+            "With the FamilyCut check on, the result is called a FamilyCut Edition instead of a ProfMute Edition, because "
+            "talk about sex was checked too, not only the swearing. Plex then shows it by that name. The pictures are not "
+            "checked: for scenes to cut, use FamilyCut itself.\n\nA FamilyCut Edition that FamilyCut made is never replaced "
+            "without asking you, because scenes may be cut out of it.")).pack(anchor="w")
+
+    # ------------------------------------------------------------ the FamilyCut check (talk about sex)
+    def checking(self):
+        """The check is on for this run. (Never for FamilyCut's movies: FamilyCut has checked them.)"""
+        return bool(self.fcheck.get()) and not self.fc
+
+    def check_kinds(self):
+        """The kinds of talk it shows (Settings > What to flag)."""
+        return tuple(k for k, var in self.check_kind.items() if var.get())
+
+    def kinds_changed(self):
+        save_settings(flag={k: var.get() for k, var in self.check_kind.items()})
+
+    def edition(self):
+        """What the result is called: FamilyCut when talk about sex is checked too."""
+        return profmute.FAMILYCUT if self.checking() else profmute.EDITION
+
+    def edition_of(self, data):
+        """What the edition written from this analysis is called."""
+        return profmute.FAMILYCUT if data.get("dialogue") else profmute.EDITION
+
+    def check_changed(self):
+        save_settings(familycut_check=self.fcheck.get())
+        self.name_edition()
+
+    def name_edition(self):
+        """The edition's name, where the main window says it."""
+        self.skip_box.configure(text=f"Skip movies that already have a {self.edition()} Edition")
+        if not self.fc and not self.running:
+            self.start_btn.configure(text=f"Make the {self.edition()} Edition")
+
     def close_settings(self):
         """Hide the Settings window, keeping the notification settings (the other boxes are kept as they change)."""
         try:
@@ -1669,7 +1928,7 @@ class App(ttk.Frame):
         self.start_btn.state(["!disabled"] if items else ["disabled"])   # while running: adds to the run
         self.review_btn.state(["!disabled"] if len(items) == 1 and one else ["disabled"])
         self.forget_btn.state(["!disabled"] if items else ["disabled"])
-        self.start_btn.configure(text="Add to this run" if running else "Make the ProfMute Edition")
+        self.start_btn.configure(text="Add to this run" if running else f"Make the {self.edition()} Edition")
 
     def review_choices(self):
         """The picked movie's ProfMute Edition and its log -> the review screen (ChoicesReview)."""
@@ -1679,9 +1938,15 @@ class App(ttk.Frame):
         if len(picked) != 1:
             return messagebox.showinfo("ProfMute", "Pick one movie (or one episode) to review.")
         item, movie = picked[0]
-        out, *before = profmute.clean_names(movie, self.libraries, self.path(self.batch_out), self.own_folder.get(),
-                                            self.root_of(item))
-        edition = next((p for p in [out] + before if p.exists()), None)
+        names = lambda edition: profmute.clean_names(movie, self.libraries, self.path(self.batch_out), self.own_folder.get(),
+                                                     self.root_of(item), edition)
+        there = [p for p in names(profmute.EDITION) if p.exists()][:1]
+        cut = [p for p in names(profmute.FAMILYCUT) if p.exists()]
+        there += [p for p in cut if profmute.made_here(review_file(movie, p), p)][:1]
+        edition = max(there, key=lambda p: p.stat().st_mtime, default=None)     # (the log is of the one made last)
+        if edition is None and cut:
+            return messagebox.showinfo("ProfMute", f"{movie.name} has a FamilyCut Edition that was made in FamilyCut: "
+                                       "its choices are in FamilyCut (Review...).")
         if edition is None:
             return messagebox.showinfo("ProfMute", f"{movie.name} has no ProfMute Edition yet, so there are no choices "
                                        "to review. Make it first.")
@@ -1769,7 +2034,8 @@ class App(ttk.Frame):
         with the changes made in the transcript; nothing is listened to."""
         if self.running:
             return messagebox.showinfo("ProfMute", "ProfMute is working on a run. Write it again when it is done.")
-        shared = self.shared_args(log_box=not self.log_beside.get())
+        shared = self.shared_args(log_box=not self.log_beside.get(),
+                                  check=self.edition_of(read_review(kept) or {}) == profmute.FAMILYCUT)
         if not shared:
             return
         srt = self.subs.get(os.path.normcase(str(movie)), "")
@@ -2294,8 +2560,9 @@ class App(ttk.Frame):
             pass
         self.q.put(("ffmpeg", bool(profmute.find_tool("ffmpeg") and profmute.find_tool("ffprobe"))))
 
-    def shared_args(self, log_box=True):
-        """The script arguments both tabs share, or None after telling the user what is wrong.
+    def shared_args(self, log_box=True, check=None):
+        """The script arguments both tabs share, or None after telling the user what is wrong. check: with the
+        FamilyCut check (default: as ticked).
 
         log_box=False leaves the log folder out: the batch then gives each movie its own.
         """
@@ -2310,6 +2577,10 @@ class App(ttk.Frame):
                 raise ValueError
         except ValueError:
             return messagebox.showerror("ProfMute", "Padding must be a number of seconds between 0 and 2, like 0.30")
+        check, kinds = self.checking() if check is None else check, self.check_kinds()
+        if check and not kinds:
+            return messagebox.showerror("ProfMute", "The FamilyCut check is on, but nothing is ticked in Settings... > What "
+                                        "to flag. Tick at least one kind of talk there, or untick the FamilyCut check.")
         if not self.ffmpeg_ready():
             return None
         save_settings(words=words)
@@ -2321,6 +2592,7 @@ class App(ttk.Frame):
                ([] if self.front_check.get() else ["--no-front-check"]) + \
                (["--voice-model", self.voice_model()] if self.separate.get() and self.voice_model() else ["--no-separate"]) + \
                (["--speak"] if self.speak.get() and self.separate.get() else []) + \
+               (["--dialogue-check", next(n for n, k in profmute.CHECKS.items() if set(k) == set(kinds))] if check else []) + \
                (["--subsync"] if self.subsync.get() and self.have_subsync and not self.fc else [])
 
     def command(self, movie):
@@ -2356,6 +2628,8 @@ class App(ttk.Frame):
             return
         jobs, skipped = built
         if not jobs:
+            for note in self.notes:
+                self.write(note + "\n")
             return self.status.set(f"Nothing to do: all {skipped} movie(s) skipped.")
         self.later = None
         if self.wants_rounds():
@@ -2364,7 +2638,7 @@ class App(ttk.Frame):
 
     def wants_rounds(self):
         """Listen to every movie first, ask everything together, then write: three rounds (see LATER_TIP)."""
-        return not self.dry.get() and (self.review_transcript.get() or
+        return not self.dry.get() and (self.review_transcript.get() or self.checking() or
                                        self.batch_later.get() and (self.batch_ask.get() or self.ask_unresolved.get()))
 
     def run_movies(self):
@@ -2390,7 +2664,7 @@ class App(ttk.Frame):
         jobs, skipped = built
         self.results["skipped"] += skipped
         if not jobs:
-            return messagebox.showinfo("ProfMute", "Nothing to add: the picked movies already have a ProfMute Edition.")
+            return messagebox.showinfo("ProfMute", f"Nothing to add: the picked movies already have a {self.edition()} Edition.")
         rounds = self.wants_rounds()
         listening = self.proc and not self.reviewing and not self.transcript_win
         if listening and rounds and self.later is not None and (self.job or {}).get("round") == 1:
@@ -2415,24 +2689,52 @@ class App(ttk.Frame):
         if not shared:
             return None
         shared += ["--conflicts", "ask" if self.batch_ask.get() else "auto"]
-        jobs, skipped = [], 0
+        jobs, skipped, name = [], 0, self.edition()
+        self.notes = []                     # why a movie is left out, for the messages
+        names = lambda movie, root, edition: profmute.clean_names(movie, self.libraries, out_dir, own_folder, root, edition)
+        theirs = {}                         # movie -> its FamilyCut Edition that FamilyCut made (it may have scenes cut)
+        if self.checking() and not dry:
+            for movie, _, root in picked:
+                there = [p for p in names(movie, root, name) if p.exists() and not profmute.made_here(review_file(movie, p), p)]
+                if there:
+                    theirs[movie] = there[0]
+            if theirs and not self.skip_done.get():
+                if messagebox.askyesno("ProfMute", (
+                        f"{len(theirs)} of the picked movies have a FamilyCut Edition that ProfMute did not make:\n"
+                        + "\n".join(f"    {m.name}" for m in list(theirs)[:8]) + ("\n    ..." if len(theirs) > 8 else "")
+                        + "\n\nFamilyCut may have cut scenes out of them. ProfMute cuts no scenes, so in the new edition those "
+                        "scenes would be back.\n\nReplace them anyway? (No: these movies are left out.)"), icon="warning", default="no"):
+                    theirs = {}
+                for m in theirs:
+                    self.notes.append(f"Left out: {m.name} keeps the FamilyCut Edition made in FamilyCut.")
         for movie, srt, root in picked:
             # the output folder if one is chosen, else the editions library (Plex libraries...), else beside the
             # movie; the other places are where a ProfMute Edition made earlier may be (other settings, old names)
-            out, *before = profmute.clean_names(movie, self.libraries, out_dir, own_folder, root)
+            out, *before = names(movie, root, name)
             if not movie.is_file():
                 self.mark(movie, "Movie file is missing")
             elif srt and not os.path.isfile(srt):
                 self.mark(movie, "Subtitle file is missing")
+            elif movie in theirs:
+                self.mark(movie, "Skipped: made in FamilyCut")
+                if self.skip_done.get():
+                    self.notes.append(f"Skipped: {movie.name} has a FamilyCut Edition made in FamilyCut. It is never replaced "
+                                      "without asking, because scenes may be cut out of it.")
             elif not dry and self.skip_done.get() and any(p.exists() for p in [out] + before):
-                self.mark(movie, "Skipped: has a ProfMute Edition")
+                self.mark(movie, f"Skipped: has a {name} Edition")
             else:
                 cmd = self.command(movie) + shared + (["--srt", srt] if srt else []) + \
                       (["--log-dir", str(out.parent)] if log_beside else []) + \
                       ([] if dry else ["--keep-analysis", str(review_file(movie, out))])
+                if self.checking() and not dry:
+                    # heard before, for its ProfMute Edition: not listened to again
+                    heard = [f for e in (name, profmute.EDITION) for f in (review_file(movie, p) for p in names(movie, root, e))
+                             if f.exists() and f != review_file(movie, out)]
+                    cmd += (["--heard-before", str(max(heard, key=lambda f: f.stat().st_mtime))] if heard else []) + \
+                        (["--replace"] if out.exists() else [])          # (asked above, or made by ProfMute)
                 jobs.append({"cmd": cmd if dry else cmd + ["--out", str(out)], "out": str(out),
                              "title": movie.name, "batch": True, "movie": str(movie), "srt": srt,
-                             "root": str(root) if root else ""})
+                             "root": str(root) if root else "", "check": self.checking()})
                 self.mark(movie, "Waiting")
                 continue
             skipped += 1
@@ -2444,11 +2746,11 @@ class App(ttk.Frame):
                 same = next(j["out"] for j in jobs if outs.count(os.path.normcase(j["out"])) > 1
                             or os.path.normcase(j["out"]) in busy)
                 return messagebox.showerror("ProfMute", "Two picked movies have the same file name, so they would "
-                                            f"write the same ProfMute Edition:\n{same}\n\nLeave the output folder "
+                                            f"write the same {name} Edition:\n{same}\n\nLeave the output folder "
                                             "empty, tick \"Keep the folder layout\" (Settings...), or pick only one "
                                             "of them.")
             existing = [j["out"] for j in jobs if os.path.exists(j["out"])]
-            if existing and not messagebox.askyesno("ProfMute", f"{len(existing)} ProfMute Edition(s) already exist "
+            if existing and not messagebox.askyesno("ProfMute", f"{len(existing)} {name} Edition(s) already exist "
                                                     "and will be replaced:\n" + "\n".join(existing[:8]) +
                                                     ("\n..." if len(existing) > 8 else "") + "\n\nContinue?"):
                 for j in jobs:
@@ -2481,6 +2783,12 @@ class App(ttk.Frame):
             self.results = Counter(skipped=skipped)
             self.qtree.delete(*self.qtree.get_children())
             self.queue_rows = {}
+            for note in getattr(self, "notes", []):
+                self.write(note + "\n")
+            if any(j.get("check") for j in jobs):
+                self.write("The FamilyCut check is on: ProfMute also looks for talk about sex in what is said. The result is "
+                           "called a FamilyCut Edition instead of a ProfMute Edition, because talk about sex was checked "
+                           "too, not only the swearing. The pictures are not checked.\n\n")
         self.queue_add(jobs)
         self.jobs, self.job_n, self.job_total = list(jobs), 0, len(jobs)
         self.cancelled = False
@@ -2781,8 +3089,13 @@ class App(ttk.Frame):
         """After the questions: each movie's transcript, to check and change before it is written. after_listening:
         straight after listening (no questions), so maybe nobody is there (Shut down the PC...)."""
         self.reviewing = None
-        self.transcripts = [j for j in self.later if j.get("listened") and self.later_transcript
-                            and (self.fc or not (read_review(j["review"]) or {}).get("transcript_done"))]
+        self.transcripts = []
+        for j in self.later:                     # (a movie with flagged lines always: somebody has to decide them)
+            data = (read_review(j["review"]) or {}) if j.get("listened") else {}
+            if j.get("listened") and (self.later_transcript or j.get("check") and
+                                      profmute.dialogue_flags(data, self.check_kinds())) \
+                    and (self.fc or not data.get("transcript_done")):
+                self.transcripts.append(j)
         self.transcript_total = len(self.transcripts)
         if self.transcripts and after_listening and self.waiting_point(self.transcripts):
             return
@@ -2813,7 +3126,9 @@ class App(ttk.Frame):
         profmute.save_review(job["review"], data)
         picks = data.get("picks") or {}
         self.write(f"    Transcript of {job['title']}: {len(picks.get('mute', []))} muted by you, "
-                   f"{len(picks.get('keep', []))} kept by you, {len(picks.get('say', []))} word(s) chosen by you\n")
+                   f"{len(picks.get('keep', []))} kept by you, {len(picks.get('say', []))} word(s) chosen by you"
+                   + (f", {len(picks.get('lines', []))} of {len(profmute.dialogue_flags(data, self.check_kinds()))} flagged "
+                      "line(s) muted" if data.get("dialogue") else "") + "\n")
         self.job_row(job, "Reviewed")
         if self.fc:
             self.familycut_result(job)
@@ -2828,7 +3143,8 @@ class App(ttk.Frame):
         self.later = None
         if not jobs:
             return self.batch_done()
-        self.write("\n===== Writing the ProfMute Editions =====\n")
+        self.write(f"\n===== Writing the {profmute.FAMILYCUT if any(j.get('check') for j in jobs) else profmute.EDITION} "
+                   "Editions =====\n")
         self.run_jobs(jobs, fresh=False)
 
     def waiting_point(self, waiting):
@@ -2939,6 +3255,8 @@ class App(ttk.Frame):
             job["listened"] = data is not None
             asks = len(open_questions(data)) if data else 0
             row = f"Listened: {asks} question(s)" if asks else "Listened: no questions"
+            if job.get("check") and data:
+                row += f", {len(profmute.dialogue_flags(data, self.check_kinds()))} flagged"
             if self.fc and job["listened"]:
                 self.seed_familycut(job)                # FamilyCut's word swaps, before the questions
         else:
@@ -3016,6 +3334,8 @@ class App(ttk.Frame):
         if answer == "forget":
             forget_waiting()
         elif answer == "now":
+            self.fcheck.set(any(m.get("check") for m in movies))       # as they were started
+            self.check_changed()
             self.start_picked([(Path(m["movie"]), m.get("srt") or "", Path(m["root"]) if m.get("root") else None)
                                for m in movies])
 
