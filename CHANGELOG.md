@@ -18,6 +18,11 @@
   the hell did it go?" -> "Where the heck did it go?", where it was "Where the did it go?"), as the forced subtitles
   already were. Only the subtitles change: in the sound the word is muted as before. The word comes from your word list's
   `[replacements]`, else Gemma's choice when it is on your PC, else a plain word; the log lists them.
+- **The Show filter works for TV shows too.** It was greyed out there. Now it lists only the shows and seasons with an episode that fits, with only those episodes in them, and picking a show or a season picks only those (the first time, it takes a moment to read every episode).
+- **When a movie fails, it says why**, in plain words, in the list, the notification and the log: "Failed: the PC ran out
+  of memory", for example, with what to do about it. It used to say only "Failed - see the messages", and the reason
+  (when there was one) was lost among them.
+- **What was heard is kept when writing fails.** Made again, the movie is only written, not listened to again.
 - **Only clean the subtitles**: the new name of "Leave it" in the question about a word the subtitles have but ProfMute
   did not hear. It does what it always did: the sound stays as it is, and the word is taken out of the clean subtitles.
 - A movie ProfMute has listened to before is checked without listening to it again.

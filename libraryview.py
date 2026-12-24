@@ -17,6 +17,10 @@ editions (SubSync) has no edition columns.
 
 A row's kind: movie (a folder in the movie library), show, season, episode, file (a movie or episode added by
 itself), folder (an added folder, or a folder inside one).
+
+The Show box (filters) works on episodes too: picked in TV shows, every show's episodes are read in the background
+(once per load), and only the shows and seasons with an episode it lets through are listed, with only those
+episodes in them; picking a show or a season then picks only those.
 """
 import json
 import os
@@ -265,6 +269,8 @@ class LibraryView:
         self.finder = editions.Finder({})
         self.msgs = queue.Queue()
         self.loading = 0                # which load the background answers belong to
+        self.tv = {}                    # normcase(show folder) -> [(season folder or None, episode file)] (Show box)
+        self.tv_read = self.tv_reading = None   # the load whose shows have been / are being read
         self.checking, self.rechecked = False, time.time()
 
         bar = ttk.Frame(top)
@@ -322,6 +328,7 @@ class LibraryView:
         self.finder = editions.Finder(libs)
         self.found = {}
         self.loading += 1
+        self.tv, self.tv_read, self.tv_reading = {}, None, None
         token, kind = self.loading, self.kind()
         root = libs.get("movies" if kind == "movie" else "tv")
         self.entries = []
@@ -371,11 +378,60 @@ class LibraryView:
                     if self.only.get() in self.filters and self.filters[self.only.get()] and \
                             "Edition" in self.only.get():
                         self.fill()
+                elif kind == "episodes":
+                    if data is None:                      # every show read: the Show box can work now
+                        self.tv_read = token
+                        self.note("")
+                        if self.filters.get(self.only.get()) and self.kind() == "show":
+                            self.fill()
+                    else:
+                        show, eps, found, n, of = data
+                        self.tv[os.path.normcase(str(show))] = eps
+                        self.found.update(found)
+                        self.note(f"Reading the episodes for the Show box... ({n} of {of} shows)")
                 elif kind == "note":
                     self.note(data)
         except queue.Empty:
             pass
         self.tree.after(200, self.poll)
+
+    def read_shows(self):
+        """Every show's episodes (and their editions), read in the background for the Show box: see poll."""
+        token, shows, finder = self.loading, list(self.entries), self.finder
+        self.tv_reading = token
+        self.note("Reading the episodes for the Show box...")
+
+        def work():
+            for n, show in enumerate(shows, 1):
+                if token != self.loading:
+                    return
+                eps = []
+                try:
+                    for p in sorted(Path(show).iterdir(), key=lambda p: p.name.lower()):
+                        if p.is_dir() and not editions.tags(p.name):
+                            try:
+                                eps += [(p, f) for f in sorted(p.iterdir(), key=lambda f: f.name.lower()) if is_movie_file(f)]
+                            except OSError:
+                                pass
+                        elif is_movie_file(p):
+                            eps.append((None, p))
+                except OSError:
+                    pass
+                for folder in {f.parent for _, f in eps}:
+                    finder.files(folder)                  # (the programs' columns read these listings)
+                found = {os.path.normcase(str(f)): finder.episode(f) for _, f in eps} if self.with_editions else {}
+                self.msgs.put(("episodes", token, (show, eps, found, n, len(shows))))
+            self.msgs.put(("episodes", token, None))
+        threading.Thread(target=work, daemon=True).start()
+
+    def let_through(self, kind, path):
+        """Does the Show box let this episode or file through (always, with nothing picked in it)?"""
+        only = self.filters.get(self.only.get())
+        return not only or bool(only(self.row_values(kind, path)))
+
+    def filtering_tv(self):
+        """The Show box has something picked, in TV shows, and every show has been read."""
+        return bool(self.filters.get(self.only.get())) and self.kind() == "show" and self.tv_read == self.loading
 
     def recheck(self, force=False):
         """Look for every edition again, in the background, and change the rows in place (the list is not filled
@@ -450,8 +506,9 @@ class LibraryView:
         words = self.find.get().strip().lower()
         kind = self.kind()
         self.tree.heading("#0", text="Movie" if kind == "movie" else "Show / episode")
-        self.only_box.state(["!disabled", "readonly"] if kind == "movie" else ["disabled"])
-        only = self.filters.get(self.only.get()) if kind == "movie" else None
+        only = self.filters.get(self.only.get())
+        if only and kind == "show" and self.entries and self.tv_reading != self.loading:
+            self.read_shows()                       # the shows are listed as they are until that is done
         for p in self.added_folders():
             if not words or words in p.name.lower():
                 self.insert("", "end", f"{p.name}   ({p.parent})", p, "folder", lazy=True)
@@ -465,7 +522,8 @@ class LibraryView:
             if words and words not in p.name.lower():
                 continue
             if kind == "show":
-                self.insert("", "end", p.name, p, "show", lazy=True)
+                if not self.filtering_tv() or any(self.let_through("episode", f) for _, f in self.tv.get(os.path.normcase(str(p)), [])):
+                    self.insert("", "end", p.name, p, "show", lazy=True)
                 continue
             vals = self.row_values("movie", p)
             if only and not only(vals):
@@ -490,11 +548,17 @@ class LibraryView:
             entries = sorted(Path(row["path"]).iterdir(), key=lambda p: p.name.lower())
         except OSError:
             return
+        only = self.filters.get(self.only.get())
+        tv = self.tv.get(os.path.normcase(str(row["path"]))) if row["kind"] == "show" and self.filtering_tv() else None
         for p in entries:
             if p.is_dir() and not editions.tags(p.name):
+                if tv is not None and not any(s == p and self.let_through("episode", f) for s, f in tv):
+                    continue                        # (no episode in that season the Show box lets through)
                 if row["kind"] in ("show", "folder"):
                     self.insert(item, "end", p.name, p, "season" if row["kind"] == "show" else "folder", lazy=True)
             elif is_movie_file(p):
+                if only and not self.let_through("file" if row["kind"] == "folder" else "episode", p):
+                    continue
                 if row["kind"] == "folder":
                     self.insert(item, "end", p.name, p, "file")
                 else:

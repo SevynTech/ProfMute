@@ -2862,7 +2862,7 @@ class App(ttk.Frame):
         self.job = job = self.jobs.pop(0)
         self.job_n += 1
         self.writing, self.pending_cr, self.found, self.linebuf = None, False, None, ""
-        self.step = None
+        self.step, self.reason = None, None
         self.bar.configure(value=0)
         if job.get("batch"):
             self.write(f"{'' if self.job_n == 1 else chr(10)}===== [{self.job_n}/{self.job_total}] {job['title']} =====\n")
@@ -2945,6 +2945,8 @@ class App(ttk.Frame):
                     self.status.set(batch + part.strip())
                     if part.startswith("4/4") and self.job:   # written as "<edition>.part", put in place when done
                         self.writing = self.job["out"] + ".part"
+                if part.startswith("FAILED: "):
+                    self.reason = part[len("FAILED: "):].strip()
                 found = re.match(r"Found (\d+) spots", part)
                 if found:
                     self.found = int(found.group(1))
@@ -3299,7 +3301,8 @@ class App(ttk.Frame):
             else:
                 self.write("\nCancelled.\n")
         elif code != 0:
-            outcome, row = "failed", "Failed - see the messages"
+            reason = getattr(self, "reason", None)
+            outcome, row = "failed", ("Failed: " + reason.split(". ")[0].rstrip(".") if reason else "Failed - see the messages")
             if self.writing and os.path.exists(self.writing):  # a broken file must not pass for a ProfMute Edition later
                 os.remove(self.writing)
                 self.write(f"\nRemoved the unfinished output file:\n{self.writing}\n")
@@ -3331,7 +3334,8 @@ class App(ttk.Frame):
         if batch and not listening and outcome == "done":
             self.tell("each", f"Done: {job['title']}", row + ".", tags=("white_check_mark",))
         elif batch and outcome == "failed":
-            self.tell("each", f"Failed: {job['title']}", "See the messages in ProfMute.", notify.HIGH, ("x",))
+            self.tell("each", f"Failed: {job['title']}", getattr(self, "reason", None) or "See the messages in ProfMute.",
+                      notify.HIGH, ("x",))
         if batch:
             self.mark(job["movie"], row)
             if self.jobs and not self.cancelled:
@@ -3344,7 +3348,8 @@ class App(ttk.Frame):
         if batch:
             return self.batch_done()
         self.status.set({"cancelled": "Cancelled.", "stopped": "Stopped.", "done": "Done.",
-                         "failed": "Something went wrong - see the messages below."}[outcome])
+                         "failed": ("Failed: " + self.reason) if getattr(self, "reason", None) else
+                                   "Something went wrong - see the messages below."}[outcome])
         self.jobs, self.job = [], None
         self.set_running(False)
         if outcome in ("done", "failed") and self.shutdown.get() and not self.fc:

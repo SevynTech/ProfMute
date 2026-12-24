@@ -412,6 +412,24 @@ def first_line(e):
     return (str(e).strip().splitlines() or [type(e).__name__])[0][:300]
 
 
+def plain_reason(e):
+    """Why something failed, in plain words where the cause is a common one (memory, disk, a locked file)."""
+    text = f"{type(e).__name__}: {e}"
+    low = text.lower()
+    if isinstance(e, MemoryError) or "1455" in text or "paging file" in low or "unable to allocate" in low or "bad_alloc" in low:
+        return ("the PC ran out of memory. Close other programs, or run it when the PC is not busy, then make it "
+                "again.")
+    if "cuda out of memory" in low or "cudaerrormemoryallocation" in low or "out of memory" in low:
+        return ("the graphics card ran out of memory. Close other programs that use it (games, video editors), then "
+                "make it again.")
+    if getattr(e, "errno", None) == 28 or "no space left" in low or "not enough space on the disk" in low:
+        return "the disk is full. Make room, then make it again."
+    if isinstance(e, PermissionError):
+        return (f"a file could not be used ({e.filename or first_line(e)}): another program may have it open. Close "
+                "it, then make it again.")
+    return first_line(e)
+
+
 def mute_samples(data, rate, spans, ramp, fills=None):
     """Take the words out of data (frames x channels), in place.
 
@@ -693,7 +711,7 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
                 pieces = speak.speak(data, rate, top, dialogue, speaking["sentences"], [p[:2] for p in plan], voice,
                                      speaking["model"], speaking["device"], speaking["words"], sys.modules[__name__])
             except Exception as e:   # the ProfMute Edition must still be written: those words stay muted
-                speaking["trouble"] = f"Speaking the clean words failed ({first_line(e)}); those words were muted instead."
+                speaking["trouble"] = f"Speaking the clean words failed ({plain_reason(e)}); those words were muted instead."
                 print("    " + speaking["trouble"])
         mute_samples(data, rate, plan, ramp, fills)
         for first, frames, sound, blend in pieces:     # the spoken words, over the muted track
@@ -2111,6 +2129,21 @@ def finish_analysis(a, src, settings, out, fresh):
         drop_review(a.from_review)
 
 
+def keep_unwritten(a, src, settings, fresh, out):
+    """The analysis just made, kept (--keep-analysis) before anything is written, so that a write that fails (the PC
+    out of memory, say) does not cost the listening: made again, the edition is only written. One kept with an edition
+    that is still there keeps saying so, as the edition is not touched until the new one is written."""
+    old = {}
+    try:
+        old = json.loads(Path(a.keep_analysis).read_text(encoding="utf-8")).get("written") or {}
+    except (OSError, ValueError):
+        pass
+    state = dict(fresh, settings=settings, movie=movie_identity(src), answers={"conflicts": {}, "unresolved": {}})
+    if old and os.path.exists(old.get("out", "")) and os.path.normcase(old["out"]) == os.path.normcase(str(out)):
+        state["written"] = old
+    save_review(a.keep_analysis, state)
+
+
 def drop_review(path):
     """After the ProfMute Edition is written, its saved analysis and clips are no longer needed."""
     shutil.rmtree(review_clips(path), ignore_errors=True)
@@ -2489,6 +2522,7 @@ def main():
     edition = FAMILYCUT if a.dialogue_check else EDITION
     out = Path(a.out) if a.out else clean_names(src, load_libraries(), edition=edition)[0]
     log = (Path(a.log_dir) if a.log_dir else HERE / "log") / (src.stem + ".profmute.txt")
+    global LOG
     if out.suffix.lower() != ".mkv":
         sys.exit(f"the output file must end in .mkv: {out}")
     if out.resolve() == src.resolve():
@@ -2506,6 +2540,7 @@ def main():
     model_name = a.model or load_models()[0][0]
     need_ffmpeg()
     log.parent.mkdir(parents=True, exist_ok=True)
+    LOG = log
     if not a.dry:
         out.parent.mkdir(parents=True, exist_ok=True)
 
@@ -2554,9 +2589,11 @@ def main():
             try:
                 state["dialogue"] = check_dialogue(src, state)
             except Exception as e:
-                sys.exit(f"The FamilyCut check could not be done ({first_line(e)}), so no FamilyCut Edition is made of this "
+                sys.exit(f"The FamilyCut check could not be done ({plain_reason(e)}), so no FamilyCut Edition is made of this "
                          "movie. Try again, or leave the check out to make a ProfMute Edition.")
         fresh = json.loads(json.dumps(state)) if a.keep_analysis and not later else None   # before padding notes
+        if fresh is not None and not a.dry:       # kept now: if writing fails, making it again does not listen again
+            keep_unwritten(a, src, settings, fresh, out)
         if later:
             save_review(a.review_file, dict(state, settings=settings, movie=movie_identity(src),
                                             answers={"conflicts": {}, "unresolved": {}}))
@@ -2759,5 +2796,36 @@ def main():
     finish_analysis(a, src, settings, out, fresh)
 
 
+LOG = None              # this run's log, once main has worked out where it goes
+
+
+def run_main():
+    """main(), and when it fails, why, in plain words: "FAILED: ..." (the window shows it in the list) and in the log."""
+    global LOG
+    try:
+        main()
+    except SystemExit as e:
+        if not isinstance(e.code, str):
+            raise
+        reason = e.code
+    except KeyboardInterrupt:
+        raise
+    except Exception as e:
+        import traceback
+        traceback.print_exc()                       # the details, for a bug report
+        reason = plain_reason(e)
+    else:
+        return
+    reason = reason[:1].upper() + reason[1:]
+    print(f"FAILED: {reason}", flush=True)
+    if LOG is not None:
+        try:
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(f"\nFAILED - nothing was written: {reason}\n")
+        except OSError:
+            pass
+    sys.exit(1)
+
+
 if __name__ == "__main__":
-    main()
+    run_main()

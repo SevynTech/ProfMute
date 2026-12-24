@@ -154,9 +154,9 @@ messages below. It looks and works like [FamilyCut](https://github.com/SevynTech
 1. **Settings... > Where files go > Plex libraries...**: tell ProfMute where your Plex movie and TV
    libraries are (see [Plex libraries](#plex-libraries)). The list then shows them: **Movies** or
    **TV shows** at the top, **Find** to look for a title, and **Show** to see only the movies with
-   or without a ProfMute Edition, or with a FamilyCut Edition.
+   or without a ProfMute Edition, or with a FamilyCut Edition (in TV shows, the episodes).
 2. **Pick** a movie, or several (Ctrl or Shift, or Ctrl+A for the whole list). In **TV shows**, picking
-   a show or a season picks all its episodes.
+   a show or a season picks all its episodes (with **Show** set, only those listed).
 3. Check the **Subtitles** column: the subtitles each movie will use, found by themselves (a `.srt`
    next to the movie with the same name, or else the ones inside the movie file). An accurate
    subtitle file makes a big difference: see [Use good subtitles](#use-good-subtitles). **Set
