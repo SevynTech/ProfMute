@@ -186,6 +186,12 @@ The picked movies run one after another. One failing does not stop the rest, and
 that already have a ProfMute Edition" (on by default) an interrupted run can simply be started
 again.
 
+**Nothing to mute?** With "Make an edition even when nothing needs changing" (on by default), a movie
+or episode with no swearing still gets a ProfMute Edition: a copy of it with nothing changed (a few
+minutes, nothing is encoded again), with its clean subtitles next to it. So when you watch a show from
+the clean library, no episode is missing. The list says "Copied: nothing to mute". Untick it and
+nothing is written for such a movie; the list then says "Nothing to mute".
+
 **Forgot one?** While a run is going, the button reads **Add to this run**: pick more movies and
 press it. While the movies are still being listened to, the new ones join them (and their questions
 come with the rest); once the questions have started, they run right after this run, in rounds of

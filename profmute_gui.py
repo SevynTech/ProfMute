@@ -248,6 +248,10 @@ SKIP_TIP = ("On: a movie that already has a ProfMute Edition is left alone, so a
             "simply be started again.\nOff: every movie is done again and its ProfMute Edition replaced.\n\n"
             "With the FamilyCut check on, this is about FamilyCut Editions. One that FamilyCut made is never replaced "
             "without asking you: it may have scenes cut out.")
+COPY_TIP = ("On: a movie or episode with nothing to mute still gets an edition, a copy of it with nothing changed "
+            "(a few minutes: nothing is encoded again), so the clean library has every episode of a show and none "
+            "go missing when you watch from there. Its clean subtitles are written next to it as usual.\n"
+            "Off: nothing is written for it; the list says \"Nothing to mute\".")
 BUTTON_TIPS = {
     "play": "Hear the few seconds around the word, as they are in the original movie.",
     "mute": "Silence this word in the ProfMute Edition, at the place Whisper heard it.",
@@ -1469,6 +1473,7 @@ class App(ttk.Frame):
         self.words = tk.StringVar(value=settings.get("words") if os.path.isfile(settings.get("words") or "") else str(WORDS))
         self.batch_out = tk.StringVar()
         self.skip_done = tk.BooleanVar(value=True)
+        self.copy_unchanged = tk.BooleanVar(value=bool(settings.get("copy_unchanged", True)))
         self.batch_ask = tk.BooleanVar(value=bool(settings.get("batch_ask", False)))
         self.batch_later = tk.BooleanVar(value=bool(settings.get("batch_later", True)))
         self.own_folder = tk.BooleanVar(value=bool(settings.get("batch_own_folder", True)))
@@ -1565,6 +1570,8 @@ class App(ttk.Frame):
             anchor="w", padx=(22, 0), pady=(0, 8))
         run_options = [
             ("Skip movies that already have a ProfMute Edition", self.skip_done, None, SKIP_TIP),
+            ("Make an edition even when nothing needs changing", self.copy_unchanged,
+             remember("copy_unchanged", self.copy_unchanged), COPY_TIP),
             ("Ask me about conflicts", self.batch_ask, remember("batch_ask", self.batch_ask), ASK_TIP),
             ("Let me hear and decide unresolved words", self.ask_unresolved,
              remember("ask_unresolved", self.ask_unresolved), UNRESOLVED_TIP),
@@ -1584,7 +1591,7 @@ class App(ttk.Frame):
             self.inputs.append(box)
             if var in (self.review_transcript, self.dry):
                 self.fixed_for_familycut.append(box)
-            if var in (self.skip_done, self.batch_ask, self.batch_later):
+            if var in (self.skip_done, self.copy_unchanged, self.batch_ask, self.batch_later):
                 self.batch_only.append(box)
         self.bar = ttk.Progressbar(right, maximum=1.0)   # the movie being worked on (as in FamilyCut and SubSync)
         self.bar.pack(fill="x", pady=(14, 4))
@@ -2602,7 +2609,8 @@ class App(ttk.Frame):
                (["--voice-model", self.voice_model()] if self.separate.get() and self.voice_model() else ["--no-separate"]) + \
                (["--speak"] if self.speak.get() and self.separate.get() else []) + \
                (["--dialogue-check", next(n for n, k in profmute.CHECKS.items() if set(k) == set(kinds))] if check else []) + \
-               (["--subsync"] if self.subsync.get() and self.have_subsync and not self.fc else [])
+               (["--subsync"] if self.subsync.get() and self.have_subsync and not self.fc else []) + \
+               ([] if self.copy_unchanged.get() or self.fc else ["--no-copy-unchanged"])   # (FamilyCut: its sound only)
 
     def command(self, movie):
         return [self.python(), "-u", str(SCRIPT), str(movie)]
@@ -2862,7 +2870,7 @@ class App(ttk.Frame):
         self.job = job = self.jobs.pop(0)
         self.job_n += 1
         self.writing, self.pending_cr, self.found, self.linebuf = None, False, None, ""
-        self.step, self.reason = None, None
+        self.step, self.reason, self.copied = None, None, False
         self.bar.configure(value=0)
         if job.get("batch"):
             self.write(f"{'' if self.job_n == 1 else chr(10)}===== [{self.job_n}/{self.job_total}] {job['title']} =====\n")
@@ -2945,6 +2953,7 @@ class App(ttk.Frame):
                     self.status.set(batch + part.strip())
                     if part.startswith("4/4") and self.job:   # written as "<edition>.part", put in place when done
                         self.writing = self.job["out"] + ".part"
+                        self.copied = part.startswith("4/4 Nothing to mute")
                 if part.startswith("FAILED: "):
                     self.reason = part[len("FAILED: "):].strip()
                 found = re.match(r"Found (\d+) spots", part)
@@ -3309,7 +3318,7 @@ class App(ttk.Frame):
         elif self.dry.get():
             outcome, row = "done", f"Preview: {self.found} found"
         elif self.found == 0:
-            outcome, row = "done", "Nothing to mute"
+            outcome, row = "done", "Copied: nothing to mute" if getattr(self, "copied", False) else "Nothing to mute"
         else:
             outcome, row = "done", f"Done: {self.found} muted"
         self.bar.configure(value=1.0 if outcome == "done" else 0)

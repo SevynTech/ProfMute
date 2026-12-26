@@ -23,6 +23,10 @@
   of memory", for example, with what to do about it. It used to say only "Failed - see the messages", and the reason
   (when there was one) was lost among them.
 - **What was heard is kept when writing fails.** Made again, the movie is only written, not listened to again.
+- **No more missing episodes in the clean library.** An episode (or movie) with nothing to mute got no edition, so it
+  was not there when you watched the show from the clean library. Now it is copied as an edition with nothing changed
+  (minutes: nothing is encoded again), with its clean subtitles next to it, and the list says "Copied: nothing to
+  mute". The new box **Make an edition even when nothing needs changing** (on by default) turns it off.
 - **Only clean the subtitles**: the new name of "Leave it" in the question about a word the subtitles have but ProfMute
   did not hear. It does what it always did: the sound stays as it is, and the word is taken out of the clean subtitles.
 - A movie ProfMute has listened to before is checked without listening to it again.

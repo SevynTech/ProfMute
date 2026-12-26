@@ -647,10 +647,13 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
     fade: each change fades in just before its stretch and out just after it.
     speaking: with --speak, {"sentences", "words", "model", "device"} for speak.speak(): the chosen clean
     words are then said in the actor's voice, laid over the muted track.
+    No spans (nothing to mute, not sound_only): an unchanged copy, the sound copied too (only the subtitle tracks
+    follow the rules above), so the clean library has the movie or episode as well.
     -> a sentence for the log saying how it was done
     """
     import numpy as np
     streams, track, names = track_info(src, audio_index)
+    unchanged = not spans and not sound_only
     channels, rate = int(track["channels"]), int(track["sample_rate"])
     layout = track.get("channel_layout", "")
     wide = track["codec_name"] in LOSSLESS or int(track.get("bits_per_raw_sample") or 0) > 16
@@ -666,12 +669,17 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
         where += f", plus front left/right at {len(set(also_front))} spot(s) where the word was heard there too"
     how = f"Muting: {where}" + (f"; the voice removed by {voice.name}, music and effects kept" if voice else ", silenced") + \
           (f", with {FADE * 1000:.0f} ms fades." if fade else ", without fades.")
+    if unchanged:
+        how = "Nothing to mute: copied as it is, the picture and the sound unchanged."
 
     duration = float(json.loads(run([FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "json",
                                      str(src)]).stdout)["format"]["duration"])
     need = duration * rate * channels * np.dtype(dtype).itemsize
     free = shutil.disk_usage(out.parent).free
-    if free < need * 1.1 + 200e6:
+    if unchanged and free < Path(src).stat().st_size * 1.05 + 200e6:
+        sys.exit(f"Not enough free space on the drive of {out.parent}: the copy needs about "
+                 f"{Path(src).stat().st_size / 1e9:.1f} GB, and only {free / 1e9:.1f} GB is free.")
+    if not unchanged and free < need * 1.1 + 200e6:
         sys.exit(f"Not enough free space on the drive of {out.parent}: writing the clean audio needs a temporary "
                  f"file of about {need / 1e9:.1f} GB plus the ProfMute Edition itself, and only {free / 1e9:.1f} GB is free.")
 
@@ -681,6 +689,8 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
     part = out.with_name(out.name + ".part")
     try:
         raw = os.path.join(tmp, "audio.raw")
+        if unchanged:
+            return copy_edition(src, out, part, streams, forced, tmp, how)
         run([FFMPEG, "-y", "-i", str(src), "-map", f"0:a:{audio_index}", "-af", "aresample=async=1:first_pts=0",
              "-f", fmt, "-c:a", "pcm_" + fmt, raw])
         data = np.memmap(raw, dtype=dtype, mode="r+")
@@ -771,6 +781,44 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
         part.unlink(missing_ok=True)          # stopped or failed: the half-written file goes, the edition stays
+    return how
+
+
+def copy_edition(src, out, part, streams, forced, tmp, how):
+    """write_clean_audio with nothing to mute: every stream copied as it is into part, then put in place as out, with
+    the subtitle tracks as in an edition with mutes (the English ones left out, a forced one in text kept and cleaned).
+    -> how, with what was done to the subtitle tracks."""
+    tracks, swaps = forced if forced is not None else (forced_tracks(src, streams), None)
+    if swaps is None:
+        swaps = written_words(tracks, False)[0]
+    forced, kept = forced_subtitles(tracks, swaps, streams, tmp)
+    dropped = sum(1 for s in streams if english_subtitles(s)) - len(forced)
+    if dropped:
+        how += f" The movie's own English subtitle track(s) left out ({dropped}), as they could still show swear words."
+    if forced:
+        swapped, deleted = sum(f[1] for f in forced.values()), sum(f[2] for f in forced.values())
+        how += " Its forced English subtitles (the lines for scenes in another language) kept" + \
+               (f", cleaned: {swapped} word(s) replaced with clean ones" + (f", {deleted} word(s) deleted" if deleted else "")
+                if swapped or deleted else "") + "."
+    streams = [s for s in streams if s in kept]
+    cmd = [FFMPEG, "-y", "-i", str(src)]
+    cleaned = {}                                  # stream index -> input number of its cleaned copy
+    for index, (path, *_) in forced.items():
+        cleaned[index] = 1 + len(cleaned)
+        cmd += ["-i", path]
+    for s in streams:
+        cmd += ["-map", f"{cleaned[s['index']]}:s:0" if s["index"] in cleaned else f"0:{s['index']}"]
+    for i, s in enumerate(streams):
+        cmd += [f"-map_metadata:s:{i}", f"0:s:{s['index']}"]
+    cmd += ["-map_metadata", "0", "-map_chapters", "0", "-c", "copy"]
+    subs = [s for s in streams if s["codec_type"] == "subtitle"]
+    for k, s in enumerate(subs):
+        if s["index"] in cleaned:
+            cmd += [f"-c:s:{k}", "srt", f"-disposition:s:{k}", "+".join(
+                f for f, v in (s.get("disposition") or {}).items() if v == 1) or "0"]
+    cmd += ["-f", "matroska", str(part)]
+    run(cmd)
+    os.replace(part, out)
     return how
 
 
@@ -2501,6 +2549,8 @@ def main():
                     "another edition of it, used (with its answers and changes) instead of listening again")
     ap.add_argument("--replace", action="store_true", help="with --dialogue-check: write over a FamilyCut Edition that "
                     "ProfMute did not make (FamilyCut may have cut scenes out of it)")
+    ap.add_argument("--no-copy-unchanged", action="store_true", help="with nothing to mute, write no edition (by default "
+                    "it is copied unchanged as one, so the clean library has every movie and episode)")
     ap.add_argument("--list-models", action="store_true", help="print the models of models.txt as JSON and exit")
     ap.add_argument("--version", action="version", version=f"ProfMute {__version__}")
     a = ap.parse_args()
@@ -2654,8 +2704,10 @@ def main():
 
     # the subtitles with a clean word in place of each swear (forced ones too), written next to the edition once that
     # exists. Chosen here: Gemma (when on this PC) has the graphics card between Whisper and the voice model
+    # nothing to mute: still an edition, the movie copied unchanged (the clean subtitles cleaned all the same)
+    copying = not merged and not a.dry and not a.sound_only and not a.no_copy_unchanged
     srt_text, written, written_log, forced = None, {}, {}, None
-    if merged and not a.dry:
+    if (merged or copying) and not a.dry:
         tracks = {} if a.sound_only else forced_tracks(src, track_info(src, a.audio_index)[0])
         every = dict(tracks, **({"file": cues} if cues else {}))
         changes = picks_in_cues(cues, picks, state["usable"]) if cues and picks else {}
@@ -2706,17 +2758,19 @@ def main():
         print(f"    UNRESOLVED {line}")
     for line in flagged_lines:
         print(f"    FLAGGED    {line}")
-    if a.dialogue_check and not merged and not a.dry:
-        print("Nothing is muted, so no FamilyCut Edition is written: it would be the same as the movie.")
-    if a.dry or not merged:
+    if not merged and not a.dry and not copying and not a.sound_only:
+        print(f"Nothing is muted, so no {edition} Edition is written: it would be the same as the movie "
+              "(\"Make an edition even when nothing needs changing\" is off).")
+    if a.dry or not (merged or copying):
         if a.from_review and not a.dry and not a.keep_review and not a.keep_analysis:
             drop_review(a.from_review)
         return
 
-    print("4/4 Writing the clean sound (lossless, for FamilyCut)..." if a.sound_only else
+    print(f"4/4 Nothing to mute: copying it as the {edition} Edition, unchanged..." if copying else
+          "4/4 Writing the clean sound (lossless, for FamilyCut)..." if a.sound_only else
           f"4/4 Writing the {edition} Edition (video copied, only the audio is re-encoded)...")
     voice, trouble, speaking = None, None, None
-    if a.speak:
+    if a.speak and merged:
         import torch
         if a.no_separate:
             trouble = "Speaking a clean word needs the voice removal; the words were muted instead."
@@ -2724,7 +2778,7 @@ def main():
             trouble = "Speaking a clean word needs an NVIDIA graphics card; the words were muted instead."
         if trouble:
             print("    " + trouble)
-    if not a.no_separate:
+    if not a.no_separate and merged:
         del model                     # Whisper is done: make room on the graphics card for the voice model
         gc.collect()
         if a.speak and not trouble:
