@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.3 - not released yet
+## 2.0.3 - 2026-12-26
 
 - **FamilyCut check**, for a movie you know has no scenes to cut but that may still have talk about sex or sexual
   orientation. Tick it in the main window, and after listening a local AI reads what was heard, and the subtitles when
