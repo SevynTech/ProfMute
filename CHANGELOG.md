@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.4 - unreleased
+## 2.0.4 - 2026-12-30
 
 - **Speaking a clean word needs far less memory**, so it no longer crashes so easily with other programs open. Loading
   the model that says the words took about 16 GB on top of the rest, for a model of 4 GB; now it takes about 6, and 6
