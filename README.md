@@ -53,6 +53,7 @@ language** (ProfMute), then **Make** the FamilyCut Edition.
   every movie showing.
 - The same queue under the list: **Remove** takes out jobs that have not started, and **Stop the running job**
   stops the one running. It asks whether to stop just that job (the queue goes on with the next) or the whole queue.
+  Double-click a job to see its own messages and, if it failed, why.
 - The same **Shut down the PC when the queue is done** box under the queue. Windows gives two minutes' notice
   (`shutdown -a` stops it). ProfMute shuts down once everything it can do without you is done: if questions or
   transcripts are waiting for you, it saves where it is, and the next time you start ProfMute (or FamilyCut, for

@@ -579,6 +579,67 @@ def _replace_nth(line, n, text):
 
 # ------------------------------------------------------------------ 3. saying them, in the writer
 
+def _load_dots(path):
+    """dots.tts's model, the same as its own from_pretrained gives, with 4 GB of memory instead of 17: that one makes
+    the model at twice its size (32-bit numbers, for a file of 16-bit ones), with the whole file mapped into memory
+    twice beside it, and on a PC short of memory PyTorch crashes there without a word. Here each part is made 16-bit
+    straight away, without the random numbers a new model starts with (slow, and the file replaces every one of them:
+    load() makes sure of that), and the file is read into it one tensor at a time."""
+    import torch
+    from dots_tts.models.dots_tts import edit_model, model as base
+    from safetensors import safe_open
+
+    def load(cls, module, file):
+        mine, seen = module.state_dict(), set()
+        aliases = {}
+        with safe_open(file, framework="pt", device="cpu", backend="pread") as f, torch.no_grad():
+            names = set(f.keys())
+            for extra, name in cls._ARTIFACT_ALIASES:
+                if name in names and extra not in names and extra in mine:
+                    aliases.setdefault(name, []).append(extra)
+            for name in f.keys():
+                if name not in mine:
+                    if name in cls._INFERENCE_UNUSED_CORE_KEYS and isinstance(module, base.DotsTtsCore):
+                        continue                       # (only for training)
+                    raise RuntimeError(f"{file} has a part the model does not: {name}")
+                value = f.get_tensor(name)
+                for to in [name] + aliases.get(name, []):
+                    if mine[to].shape != value.shape:
+                        raise RuntimeError(f"{file}: {to} has the wrong size")
+                    mine[to].copy_(value)
+                    seen.add(to)
+        if set(mine) - seen:
+            raise RuntimeError(f"{file} lacks parts of the model: {sorted(set(mine) - seen)[:5]}")
+        return module
+
+    class Lean(edit_model.DotsTtsEditModel):
+        _load_artifact_module = classmethod(load)
+
+    class Core(base.DotsTtsCore):
+        def __init__(self, *args, **kw):
+            register = torch.nn.Module.register_parameter
+
+            def halved(module, name, param):
+                if param is not None and param.dtype == torch.float32:
+                    param = torch.nn.Parameter(param.data.to(torch.bfloat16), param.requires_grad)
+                register(module, name, param)
+            torch.nn.Module.register_parameter = halved
+            for name in ("uniform_", "normal_"):
+                setattr(torch.Tensor, name, lambda tensor, *a, **k: tensor)
+            try:
+                super().__init__(*args, **kw)
+            finally:
+                torch.nn.Module.register_parameter = register
+                for name in ("uniform_", "normal_"):
+                    delattr(torch.Tensor, name)            # (the real ones are inherited)
+
+    whole, base.DotsTtsCore = base.DotsTtsCore, Core
+    try:
+        return Lean.from_pretrained(path)
+    finally:
+        base.DotsTtsCore = whole
+
+
 def _dots():
     import logging
     sys.path.insert(0, str(HERE / "speak_stubs"))
@@ -597,7 +658,7 @@ def _dots():
     if not (local / "model.safetensors").is_file():
         say("Downloading dots.tts, which says the clean words (5 GB, first use only)...")
     downloads.hugging_face_folder(downloads.DOTS, local, PM.download_progress("dots.tts"))
-    return DotsTtsEditRuntime.from_pretrained(str(local), precision="bfloat16")
+    return DotsTtsEditRuntime(model=_load_dots(local), pretrained_path=local, precision="bfloat16")
 
 
 SETTINGS = [dict(), dict(num_steps=24, guidance_scale=2.0), dict(num_steps=32, guidance_scale=2.5)]

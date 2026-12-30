@@ -132,7 +132,8 @@ TIPS = {
              "{edition-ProfMute}.mkv\", so Plex lists it as an edition of the movie with its own watch progress. The "
              "original is only read, never changed.\n\nWhile a run is going, this button "
              "reads Add to this run: pick more movies and press it, and they join the run.",
-    "queue": "Every movie in this run and how far it is. Movies added with Add to this run show up here too.",
+    "queue": "Every movie in this run and how far it is. Movies added with Add to this run show up here too.\n\n"
+             "Double-click one to see its own messages and, if it failed, why.",
     "remove": "Take the picked movies out of the run, if they have not started yet (a movie being worked on now, or "
               "one already listened to and waiting for your answers, stays: Stop the running job can stop the whole "
               "run). A movie "
@@ -1454,6 +1455,8 @@ class App(ttk.Frame):
         self.last_seen = time.time()   # when you last did something (started a run, answered): see notify_waiting
         self.wait_told = False   # a "waiting for you" notification went out and you have not answered since
         self.queue_rows = {}     # the run's movies in the queue list: normcase(movie) -> its row
+        self.job_logs = {}       # normcase(movie) -> what this run wrote about it (libraryview.JobLog), and why it
+        self.job_errors = {}     # failed: for the window that double-clicking it in the queue opens
         self.queued = []         # movies added while a run was past its listening round: they run right after it
         self.model_rows = []
 
@@ -1624,6 +1627,7 @@ class App(ttk.Frame):
         qscroll.pack(side="right", fill="y")
         self.qtree.pack(side="left", fill="both", expand=True)
         Tooltip(self.qtree, TIPS["queue"])
+        self.qtree.bind("<Double-1>", self.open_job)
 
         pane = ttk.Frame(self.split, padding=(0, 8, 0, 0))
         self.text = tk.Text(pane, height=6, wrap="word", state="disabled", font=("Consolas", 10))
@@ -1633,6 +1637,8 @@ class App(ttk.Frame):
         self.text.configure(yscrollcommand=scroll.set)
         self.split.add(body, weight=3)
         self.split.add(pane, weight=1)
+
+        self.job_win = libraryview.JobWindow(root, "ProfMute", (load_settings, save_settings), self.text, self.title_bar)
 
         self.build_settings(settings, remember)
         self.show_log_box()
@@ -2119,6 +2125,23 @@ class App(ttk.Frame):
             if key not in self.queue_rows:
                 self.queue_rows[key] = self.qtree.insert("", "end", values=(j["title"], self.states.get(key) or "Waiting"))
 
+    def log_of(self, job):
+        """What this run wrote about a movie (all its rounds together)."""
+        return self.job_logs.setdefault(os.path.normcase(str(job["movie"])), libraryview.JobLog())
+
+    def open_job(self, event):
+        """A movie double-clicked in the queue: its own messages, and why it failed."""
+        row = self.qtree.identify_row(event.y)
+        key = next((k for k, r in self.queue_rows.items() if r == row), None)
+        if row and key:
+            self.job_win.show(lambda: self.job_now(key, row))
+
+    def job_now(self, key, row):
+        if self.queue_rows.get(key) != row or not self.qtree.exists(row):
+            return None                          # taken off the list, or a new run: what is showing stays
+        return dict(title=self.qtree.set(row, "what"), state=self.qtree.set(row, "state"),
+                    error=self.job_errors.get(key, ""), log=self.job_logs.get(key))
+
     def remove_from_queue(self):
         """The picked movies out of the run, if they have not started (see TIPS["remove"])."""
         rows = {row: key for key, row in self.queue_rows.items()}
@@ -2264,14 +2287,14 @@ class App(ttk.Frame):
         """Every transcript is checked (each answer went back to FamilyCut with it): the window closes."""
         back = [j for j in jobs if "fc_spots" in j]
         if not back:
-            self.status.set("Nothing was listened to (see the messages); press Start again.")
+            self.status.set("Nothing was listened to (double-click a movie in the queue to see why); press Start again.")
             self.write(f"\n===== {self.status.get()} =====\n")
             self.jobs, self.job, self.later = [], None, None
             return self.set_running(False)
         spots = sum(j["fc_spots"] for j in back)
         left = len(self.fc["movies"]) - len(back)
         self.write(f"\n===== Done: {len(back)} movie(s), {spots} spot(s) to clean. Back to FamilyCut. =====\n"
-                   + (f"({left} movie(s) were not done: see the messages above.)\n" if left else ""))
+                   + (f"({left} movie(s) were not done: double-click them in the queue to see why.)\n" if left else ""))
         self.status.set("Done. Back to FamilyCut.")
         self.jobs, self.job, self.later = [], None, None
         self.set_running(False)
@@ -2850,7 +2873,7 @@ class App(ttk.Frame):
             self.text.configure(state="disabled")
             self.results = Counter(skipped=skipped)
             self.qtree.delete(*self.qtree.get_children())
-            self.queue_rows = {}
+            self.queue_rows, self.job_logs, self.job_errors = {}, {}, {}
             for note in getattr(self, "notes", []):
                 self.write(note + "\n")
             if any(j.get("check") for j in jobs):
@@ -2872,13 +2895,18 @@ class App(ttk.Frame):
         self.writing, self.pending_cr, self.found, self.linebuf = None, False, None, ""
         self.step, self.reason, self.copied = None, None, False
         self.bar.configure(value=0)
+        self.job_errors.pop(os.path.normcase(str(job["movie"])), None)
+        log = self.log_of(job)
+        log.least = None
         if job.get("batch"):
             self.write(f"{'' if self.job_n == 1 else chr(10)}===== [{self.job_n}/{self.job_total}] {job['title']} =====\n")
+            log.write(("\n" if log.lines else "") + {1: "===== Listening =====\n", 3: "===== Writing =====\n"}.get(job.get("round"), ""))
             self.mark(job["movie"], {1: "Listening...", 3: "Writing..."}.get(job.get("round"), "Running..."))
             items = self.view.items_of(job["movie"])
             if items:
                 self.tree.see(items[0])
-        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1",
+                   PYTHONFAULTHANDLER="1")          # (a crash inside a library then says where)
         self.proc = subprocess.Popen(job["cmd"], cwd=HERE, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
         threading.Thread(target=self.pump, args=(self.proc,), daemon=True).start()
@@ -2891,6 +2919,8 @@ class App(ttk.Frame):
         self.q.put(proc.wait())
 
     def poll(self):
+        if self.proc and self.job:
+            self.log_of(self.job).watch_memory()
         try:
             while True:
                 item = self.q.get_nowait()
@@ -2925,14 +2955,17 @@ class App(ttk.Frame):
             if line.lstrip("\r").startswith(profmute.ASK):
                 self.ask(json.loads(line.lstrip("\r")[len(profmute.ASK):]))
             else:
-                self.write(line + "\n")
+                self.write(line + "\n", self.job)
         start = self.linebuf.lstrip("\r")[:len(profmute.ASK)]
         if start and not profmute.ASK.startswith(start):  # cannot become a question: show it now (progress counters)
-            self.write(self.linebuf)
+            self.write(self.linebuf, self.job)
             self.linebuf = ""
 
-    def write(self, text):
-        t = self.text
+    def write(self, text, job=None):
+        """Into the messages; job: about this movie, so into its own messages too (see open_job)."""
+        if job:
+            self.log_of(job).write(text)
+        t, end = self.text, libraryview.follow(self.text)
         t.configure(state="normal")
         for part in re.split(r"([\r\n])", text):
             if part == "\r":
@@ -2959,7 +2992,8 @@ class App(ttk.Frame):
                 found = re.match(r"Found (\d+) spots", part)
                 if found:
                     self.found = int(found.group(1))
-        t.see("end")
+        if end:                     # (scrolled up to read something: left there)
+            t.see("end")
         t.configure(state="disabled")
 
     def move_bar(self, part, counter):
@@ -3073,18 +3107,18 @@ class App(ttk.Frame):
             self.ask_win = None
 
     def answer(self, reply):
-        info = self.ask_info
+        info, about = self.ask_info, self.reviewing[0] if self.reviewing else self.job
         self.seen()
         self.close_ask()
         if reply == "back":
-            self.write("    Back to the question before\n")
+            self.write("    Back to the question before\n", about)
         elif info.get("kind") == "unresolved":
             said = {"line": "whole line muted", "spot": "estimated spot muted", "leave": "only the subtitles cleaned",
                     "auto": "only the subtitles cleaned, and so for the rest"}[reply]
-            self.write(f"    Unresolved {info['n']}/{info['of']} at {info['time']} \"{info['word']}\": {said}\n")
+            self.write(f"    Unresolved {info['n']}/{info['of']} at {info['time']} \"{info['word']}\": {said}\n", about)
         else:
             said = {"mute": "muted", "leave": "left in", "auto": "three listens decide this one and the rest"}[reply]
-            self.write(f"    Conflict {info['n']}/{info['of']} at {info['time']} \"{info['word']}\": {said}\n")
+            self.write(f"    Conflict {info['n']}/{info['of']} at {info['time']} \"{info['word']}\": {said}\n", about)
         if self.reviewing:
             return self.review_back() if reply == "back" else self.save_answer(reply)
         self.status.set("Working...")
@@ -3200,7 +3234,7 @@ class App(ttk.Frame):
         self.write(f"    Transcript of {job['title']}: {len(picks.get('mute', []))} muted by you, "
                    f"{len(picks.get('keep', []))} kept by you, {len(picks.get('say', []))} word(s) chosen by you"
                    + (f", {len(picks.get('lines', []))} of {len(profmute.dialogue_flags(data, self.check_kinds()))} flagged "
-                      "line(s) muted" if data.get("dialogue") else "") + "\n")
+                      "line(s) muted" if data.get("dialogue") else "") + "\n", job)
         self.job_row(job, "Reviewed")
         if self.fc:
             self.familycut_result(job)
@@ -3291,7 +3325,7 @@ class App(ttk.Frame):
         self.proc = None
         self.close_ask()
         if self.linebuf:
-            self.write(self.linebuf)
+            self.write(self.linebuf, self.job)
             self.linebuf = ""
         job, batch = self.job, bool(self.job.get("batch"))
         skipped, self.skip_job = self.skip_job, False
@@ -3299,22 +3333,27 @@ class App(ttk.Frame):
             outcome, row = "stopped", "Stopped"
             if self.writing and os.path.exists(self.writing):
                 os.remove(self.writing)
-                self.write(f"\nStopped. Removed the unfinished output file:\n{self.writing}\n")
+                self.write(f"\nStopped. Removed the unfinished output file:\n{self.writing}\n", job)
             else:
-                self.write("\nStopped.\n")
+                self.write("\nStopped.\n", job)
         elif self.cancelled:
             outcome, row = "cancelled", "Cancelled"
             if self.writing and os.path.exists(self.writing):
                 os.remove(self.writing)
-                self.write(f"\nCancelled. Removed the unfinished output file:\n{self.writing}\n")
+                self.write(f"\nCancelled. Removed the unfinished output file:\n{self.writing}\n", job)
             else:
-                self.write("\nCancelled.\n")
+                self.write("\nCancelled.\n", job)
         elif code != 0:
-            reason = getattr(self, "reason", None)
-            outcome, row = "failed", ("Failed: " + reason.split(". ")[0].rstrip(".") if reason else "Failed - see the messages")
+            if not self.reason:                 # it ended without a word: a crash (or Windows ended it)
+                why = self.log_of(job).why_ended(code)
+                self.reason = why[:1].upper() + why[1:]
+                self.write(f"\nFAILED: {self.reason}\n", job)
+                self.reason_in_log(job)
+            self.job_errors[os.path.normcase(str(job["movie"]))] = self.reason
+            outcome, row = "failed", "Failed: " + self.reason.split(". ")[0].rstrip(".")
             if self.writing and os.path.exists(self.writing):  # a broken file must not pass for a ProfMute Edition later
                 os.remove(self.writing)
-                self.write(f"\nRemoved the unfinished output file:\n{self.writing}\n")
+                self.write(f"\nRemoved the unfinished output file:\n{self.writing}\n", job)
         elif self.dry.get():
             outcome, row = "done", f"Preview: {self.found} found"
         elif self.found == 0:
@@ -3343,7 +3382,7 @@ class App(ttk.Frame):
         if batch and not listening and outcome == "done":
             self.tell("each", f"Done: {job['title']}", row + ".", tags=("white_check_mark",))
         elif batch and outcome == "failed":
-            self.tell("each", f"Failed: {job['title']}", getattr(self, "reason", None) or "See the messages in ProfMute.",
+            self.tell("each", f"Failed: {job['title']}", self.reason,
                       notify.HIGH, ("x",))
         if batch:
             self.mark(job["movie"], row)
@@ -3357,13 +3396,23 @@ class App(ttk.Frame):
         if batch:
             return self.batch_done()
         self.status.set({"cancelled": "Cancelled.", "stopped": "Stopped.", "done": "Done.",
-                         "failed": ("Failed: " + self.reason) if getattr(self, "reason", None) else
-                                   "Something went wrong - see the messages below."}[outcome])
+                         "failed": f"Failed: {self.reason}"}[outcome])
         self.jobs, self.job = [], None
         self.set_running(False)
         if outcome in ("done", "failed") and self.shutdown.get() and not self.fc:
             self.shut_down_now("ProfMute is done.")
         threading.Thread(target=self.fetch_models, daemon=True).start()   # a model may have been downloaded just now
+
+    def reason_in_log(self, job):
+        """Why it crashed, in the movie's log file as well (profmute.py writes every other reason there itself)."""
+        folder = Path(job["cmd"][job["cmd"].index("--log-dir") + 1]) if "--log-dir" in job["cmd"] else HERE / "log"
+        log = folder / (Path(job["movie"]).stem + ".profmute.txt")
+        try:
+            if folder.is_dir():
+                with open(log, "a", encoding="utf-8") as f:
+                    f.write(f"\nFAILED - nothing was written: {self.reason}\n")
+        except OSError:
+            pass
 
     def batch_done(self):
         if self.queued and not self.cancelled:          # movies added once the run was past listening: now

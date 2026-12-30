@@ -22,6 +22,7 @@ The Show box (filters) works on episodes too: picked in TV shows, every show's e
 (once per load), and only the shows and seasons with an episode it lets through are listed, with only those
 episodes in them; picking a show or a season then picks only those.
 """
+import ctypes
 import json
 import os
 import queue
@@ -30,10 +31,12 @@ import subprocess
 import threading
 import time
 import tkinter as tk
+from ctypes import wintypes
 from pathlib import Path
 from tkinter import filedialog, ttk
 
 import editions
+import fitscreen as fs
 
 VIDEO = editions.VIDEO
 OTHER = {"FamilyCut": "ProfMute", "ProfMute": "FamilyCut"}
@@ -147,6 +150,218 @@ def ask_reminder(parent, title, message, dress=None):
     saved is deleted)."""
     return ask_buttons(parent, title, message, [("Carry on now", "now"), ("Remind me next time", "later"),
                                                 ("Don't remind me", "forget")], "now", dress) or "later"
+
+
+# ---------------------------------------------------------------- the messages, and each job's own
+def follow(text):
+    """Is this messages pane at its bottom? Asked before a line is added: only then is it scrolled down to the new
+    line. Scrolled up to read something, it stays where it is until it is scrolled back down."""
+    return text.yview()[1] >= 0.9999
+
+
+def free_memory():
+    """How much memory (GB) Windows can still give out, the page file included; None if it cannot be asked."""
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+            (n, ctypes.c_ulonglong) for n in ("ram", "ram_free", "all", "all_free", "own", "own_free", "more")]
+    try:
+        s = Status(length=ctypes.sizeof(Status))
+        return s.all_free / 2 ** 30 if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+    except Exception:
+        return None
+
+
+class JobLog:
+    """What one job of the queue wrote, kept for its own window (JobWindow), and the least memory that was free while
+    it ran: a program that Windows ends for want of memory says nothing itself."""
+    MOST = 5000                     # lines kept
+
+    def __init__(self):
+        self.lines, self.line, self.back, self.progress = [], "", False, False
+        self.least, self.looked = None, 0.0
+
+    def write(self, text):
+        """Output as it comes; after a \\r the line is written over (progress counters)."""
+        for part in re.split(r"([\r\n])", text):
+            if part == "\r":
+                self.back = True
+            elif part == "\n":
+                self.lines.append(self.line)
+                self.line, self.back = "", False
+            elif part:
+                self.line = part if self.back else self.line + part
+                self.back = False
+        del self.lines[:-self.MOST]
+
+    def add(self, line, progress=False):
+        """A whole line; a progress line takes the place of the one before it."""
+        if progress and self.progress and self.lines:
+            self.lines.pop()
+        self.progress = progress
+        self.write(line + "\n")
+
+    def text(self):
+        return "\n".join(self.lines + ([self.line] if self.line else [])).strip("\n")
+
+    def watch_memory(self):
+        """Called often while the job runs."""
+        if time.monotonic() - self.looked >= 0.5:
+            self.looked, free = time.monotonic(), free_memory()
+            if free is not None:
+                self.least = free if self.least is None else min(self.least, free)
+
+    def why_ended(self, code):
+        """Why a program that gave no reason ended, by its exit code."""
+        code &= 0xFFFFFFFF
+        last = next((x.strip() for x in reversed(self.lines + [self.line]) if x.strip()), "")
+        if code < 0xC0000000:
+            return f"it stopped with error code {code}. The last thing it wrote: {last or 'nothing'}"
+        low = self.least is not None and self.least < 5
+        return (("it crashed because the PC was almost out of memory" if low else
+                 "it crashed, most often because the PC ran out of memory") +
+                ". Close other programs, then make it again. "
+                + (f"(The least memory free while it ran: {self.least:.1f} GB, page file included. " if self.least is not None
+                   else "(") + f"Windows error 0x{code:08X}.)")
+
+
+class JobWindow:
+    """One queue job's own messages, and why it failed: opened by double-clicking it in the queue. One window, used
+    for whichever job was double-clicked last; it follows a job that is still running. Its size and place are kept
+    in the program's settings ("job_window").
+    settings: (load, save); look: the messages pane, whose colours and font it takes; dress(window): the title bar."""
+    def __init__(self, parent, app, settings, look, dress=None):
+        self.parent, self.app, self.settings, self.look, self.dress = parent, app, settings, look, dress
+        self.win = self.get = self.shown = self.timer = self.saving = None
+
+    def show(self, get):
+        """get() -> {"title", "state", "error" (or ""), "log" (a JobLog, or None)} as it is now, or None when the job
+        is no longer there (what was shown then stays)."""
+        self.get, self.shown = get, None
+        if self.win is None:
+            self.build()
+        self.fill()
+        self.text.see("end")
+        if self.win.state() == "iconic":
+            self.win.deiconify()
+        self.win.lift()
+        self.win.focus_force()
+
+    def build(self):
+        win = self.win = tk.Toplevel(self.parent)
+        win.withdraw()
+        bg = ttk.Style(win).lookup("TFrame", "background")
+        if bg:
+            win.configure(bg=bg)
+        box = ttk.Frame(win, padding=14)
+        box.pack(fill="both", expand=True)
+        self.title = ttk.Label(box, style="Head.TLabel", justify="left")
+        self.title.pack(anchor="w", fill="x")
+        self.state = ttk.Label(box, justify="left")
+        self.state.pack(anchor="w", fill="x", pady=(4, 8))
+        row = ttk.Frame(box)
+        row.pack(side="bottom", anchor="e", pady=(10, 0))
+        ttk.Button(row, text="Copy", command=self.copy).pack(side="left")
+        ttk.Button(row, text="Close", command=self.close).pack(side="left", padx=(6, 0))
+        pane = ttk.Frame(box)
+        pane.pack(fill="both", expand=True)
+        keys = ("font", "background", "foreground", "insertbackground", "selectbackground", "selectforeground", "relief",
+                "highlightthickness", "highlightbackground", "highlightcolor")
+        self.text = tk.Text(pane, width=20, height=4, wrap="word", state="disabled", **{k: self.look.cget(k) for k in keys})
+        scroll = ttk.Scrollbar(pane, command=self.text.yview)
+        scroll.pack(side="right", fill="y")
+        self.text.pack(side="left", fill="both", expand=True)
+        self.text.configure(yscrollcommand=scroll.set)
+        fs.fit(win, 900, 560, 420, 260, over=self.parent)
+        self.restore()
+        win.deiconify()
+        win.update_idletasks()
+        if self.dress:
+            self.dress(win)
+        win.bind("<Configure>", self.moved)
+        win.bind("<Escape>", lambda e: self.close())
+        win.protocol("WM_DELETE_WINDOW", self.close)
+
+    def fill(self):
+        """The job as it is now, twice a second while the window is open."""
+        self.timer = self.timer and self.win.after_cancel(self.timer)
+        now = self.get()
+        if now:
+            log = now["log"].text() if now["log"] else ""
+            shown = (now["title"], now["state"], now["error"], log)
+            if shown != self.shown:
+                self.shown = shown
+                self.win.title(f"{self.app} - {now['title']}")
+                self.title.configure(text=now["title"])
+                self.state.configure(text=f"Failed: {now['error']}" if now["error"] else now["state"],
+                                     foreground="#ef4444" if now["error"] else "")
+                t, end = self.text, follow(self.text)
+                t.configure(state="normal")
+                before, log = t.get("1.0", "end-1c"), log or "(No messages yet.)"
+                same = len(os.path.commonprefix((before, log)))      # only what changed: the place and a selection stay
+                t.delete(f"1.0 + {same} chars", "end-1c")
+                t.insert("end", log[same:])
+                t.configure(state="disabled")
+                if end:
+                    t.see("end")
+        self.timer = self.win.after(500, self.fill)
+
+    def copy(self):
+        self.win.clipboard_clear()
+        self.win.clipboard_append("\n".join(filter(None, (self.title.cget("text"), self.state.cget("text"), "",
+                                                             self.text.get("1.0", "end-1c")))))
+
+    def restore(self):
+        saved = self.settings[0]().get("job_window")
+        saved = saved if isinstance(saved, dict) else {}
+        m = re.fullmatch(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", str(saved.get("geometry")))
+        if m and on_a_screen(*(int(v) for v in m.groups())):
+            self.win.geometry(saved["geometry"])
+        if saved.get("zoomed"):
+            self.win.state("zoomed")
+
+    def moved(self, event):
+        width = self.win.winfo_width() - 40
+        for label in (self.title, self.state):
+            if int(str(label.cget("wraplength")) or 0) != width:
+                label.configure(wraplength=width)
+        if self.saving:
+            self.win.after_cancel(self.saving)
+        self.saving = self.win.after(400, self.save)
+
+    def save(self):
+        """Its size and place, as soon as it is moved, resized or maximized."""
+        self.saving = None
+        state = self.win.state()
+        if state not in ("normal", "zoomed"):
+            return
+        old = self.settings[0]().get("job_window")
+        new = dict(old if isinstance(old, dict) else {}, zoomed=state == "zoomed")
+        if state == "normal":
+            new["geometry"] = self.win.geometry()
+        if new != old:
+            self.settings[1](job_window=new)
+
+    def close(self):
+        for timer in (self.timer, self.saving):
+            if timer:
+                self.win.after_cancel(timer)
+        try:
+            self.save()
+        except OSError:
+            pass
+        self.win.destroy()
+        self.win = self.get = self.timer = None
+
+
+def on_a_screen(w, h, x, y):
+    """Would a window of this size and place have the top of it (where it is dragged by) on a screen there is now?"""
+    try:
+        user32 = ctypes.WinDLL("user32")
+        user32.MonitorFromRect.restype = ctypes.c_void_p
+        bar = wintypes.RECT(x + 60, y + 5, x + max(61, w - 60), y + 30)
+        return bool(user32.MonitorFromRect(ctypes.byref(bar), 0))
+    except Exception:
+        return False
 
 
 class Tooltip:

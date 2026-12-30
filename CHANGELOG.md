@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.4 - unreleased
+
+- **Speaking a clean word needs far less memory**, so it no longer crashes so easily with other programs open. Loading
+  the model that says the words took about 16 GB on top of the rest, for a model of 4 GB; now it takes about 6, and 6
+  seconds instead of half a minute. The model itself is the same, bit for bit.
+- **Double-click a movie in the queue to see its own messages**, and why it failed, in a window of its own. It follows
+  a job that is still running, and remembers its size and place.
+- **The messages stay where you scroll them.** Scrolled up to read something, they no longer jump back to the bottom
+  with every new line; scroll back down and they follow again.
+- **A crash says so.** With the PC short of memory, a job could end without a word about why. Now the queue and the messages say that it crashed,
+  how little memory was free, and the last messages say where.
+
 ## 2.0.3 - 2026-12-26
 
 - **FamilyCut check**, for a movie you know has no scenes to cut but that may still have talk about sex or sexual
