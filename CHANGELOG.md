@@ -9,8 +9,8 @@
   a job that is still running, and remembers its size and place.
 - **The messages stay where you scroll them.** Scrolled up to read something, they no longer jump back to the bottom
   with every new line; scroll back down and they follow again.
-- **A crash says so.** With the PC short of memory, a job could end without a word about why. Now the queue and the messages say that it crashed,
-  how little memory was free, and the last messages say where.
+- **A crash says so.** With the PC short of memory, a job could end without a word about why.
+  Now the queue and the messages say that it crashed, how little memory was free, and where it was.
 
 ## 2.0.3 - 2026-12-26
 
