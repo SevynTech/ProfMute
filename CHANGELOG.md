@@ -2,6 +2,12 @@
 
 ## 2.0.4 - 2026-12-30
 
+- **Editions that would not play on some devices.** In a ProfMute Edition with subtitle tracks inside, the sound was
+  stored in the file minutes away from the picture it goes with. Most players cope, but a device that has Plex convert
+  the video as it plays (a browser, for example) stalled after a few seconds. Now each moment's sound is stored beside
+  its picture, as in the movie. An edition made before keeps the problem until it is made again.
+- **A copied edition (nothing to mute) could show foreign subtitles by itself**: its first subtitle track, say the
+  Czech one, was marked as the default. Now every track keeps the flags it has in the movie.
 - **Speaking a clean word needs far less memory**, so it no longer crashes so easily with other programs open. Loading
   the model that says the words took about 16 GB on top of the rest, for a model of 4 GB; now it takes about 6, and 6
   seconds instead of half a minute. The model itself is the same, bit for bit.

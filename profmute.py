@@ -761,9 +761,11 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
         for index, (path, *_) in forced.items():
             cleaned[index] = 2 + len(cleaned)
             cmd += ["-i", path]
+        subs_in, more = subtitle_input(src, streams, cleaned, 2 + len(cleaned))
+        cmd += more
         for i, s in enumerate(streams):
             cmd += ["-map", "1:a:0" if i == position else f"{cleaned[s['index']]}:s:0" if s["index"] in cleaned
-                    else f"0:{s['index']}"]
+                    else f"{subs_in}:{s['index']}" if s["codec_type"] == "subtitle" else f"0:{s['index']}"]
         # naming any stream's metadata switches off ffmpeg's automatic copy for all of them, so name each one
         for i, s in enumerate(streams):
             cmd += [f"-map_metadata:s:{i}", f"0:s:{s['index']}"]
@@ -782,6 +784,17 @@ def write_clean_audio(src, out, audio_index, spans, fade, dialogue_only, also_fr
         shutil.rmtree(tmp, ignore_errors=True)
         part.unlink(missing_ok=True)          # stopped or failed: the half-written file goes, the edition stays
     return how
+
+
+def subtitle_input(src, streams, cleaned, number):
+    """The movie's own subtitle tracks that are copied into the edition, read from a second opening of the movie: input
+    `number`. Taken from the same opening as the picture, their long silences throw ffmpeg's pacing off, and the sound
+    ends up stored minutes away from the picture it goes with (a player that has Plex convert the movie as it plays
+    then stalls looking for it). Read on their own, every track is stored beside the moment it plays, as in the movie.
+    -> (input number, the arguments that open it), or (0, []) with no such track."""
+    if not any(s["codec_type"] == "subtitle" and s["index"] not in cleaned for s in streams):
+        return 0, []
+    return number, ["-i", str(src)]
 
 
 def copy_edition(src, out, part, streams, forced, tmp, how):
@@ -806,16 +819,22 @@ def copy_edition(src, out, part, streams, forced, tmp, how):
     for index, (path, *_) in forced.items():
         cleaned[index] = 1 + len(cleaned)
         cmd += ["-i", path]
+    subs_in, more = subtitle_input(src, streams, cleaned, 1 + len(cleaned))
+    cmd += more
     for s in streams:
-        cmd += ["-map", f"{cleaned[s['index']]}:s:0" if s["index"] in cleaned else f"0:{s['index']}"]
+        cmd += ["-map", f"{cleaned[s['index']]}:s:0" if s["index"] in cleaned else f"{subs_in}:{s['index']}"
+                if s["codec_type"] == "subtitle" else f"0:{s['index']}"]
     for i, s in enumerate(streams):
         cmd += [f"-map_metadata:s:{i}", f"0:s:{s['index']}"]
     cmd += ["-map_metadata", "0", "-map_chapters", "0", "-c", "copy"]
+    # every track's flags (default, forced...) as in the movie: given none, ffmpeg marks the first track of a kind
+    # as the default itself, and a player then turns on, say, the French subtitles
+    for i, s in enumerate(streams):
+        cmd += [f"-disposition:{i}", "+".join(f for f, v in (s.get("disposition") or {}).items() if v == 1) or "0"]
     subs = [s for s in streams if s["codec_type"] == "subtitle"]
     for k, s in enumerate(subs):
         if s["index"] in cleaned:
-            cmd += [f"-c:s:{k}", "srt", f"-disposition:s:{k}", "+".join(
-                f for f, v in (s.get("disposition") or {}).items() if v == 1) or "0"]
+            cmd += [f"-c:s:{k}", "srt"]
     cmd += ["-f", "matroska", str(part)]
     run(cmd)
     os.replace(part, out)
